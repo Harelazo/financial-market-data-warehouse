@@ -1,11 +1,18 @@
 # Run with:         python -m src.main
 
-from src.config import get_twelve_data_api_key
+from src.api_client import request_time_series
 
 
 def main() -> None:
-    _ = get_twelve_data_api_key()
+    data = request_time_series(
+        symbol="AAPL",
+        interval="1day",
+    )
+
     print("Financial Market Data Warehouse started successfully")
+    print(f"Symbol: {data['meta']['symbol']}")
+    print(f"Status: {data['status']}")
+    print(f"Observations: {len(data['values'])}")
 
 
 if __name__ == "__main__":

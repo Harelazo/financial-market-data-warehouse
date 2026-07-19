@@ -1,4 +1,3 @@
-
 ````markdown
 # PROJECT_STATE.md
 
@@ -10,7 +9,7 @@ Financial Market Data Warehouse
 
 # Project Goal
 
-Build a production-style Data Engineering pipeline that retrieves real financial-market data from Twelve Data, preserves raw API responses, transforms and validates the data, loads it incrementally into PostgreSQL, and creates an analytical warehouse.
+Build a production-style Data Engineering pipeline that retrieves real financial-market data from Twelve Data, preserves raw API responses, transforms and validates the data, loads it incrementally into PostgreSQL, and builds an analytical warehouse.
 
 Target flow:
 
@@ -49,20 +48,30 @@ The project should demonstrate:
 
 **Sprint 1 completed.**
 **Sprint 2 completed.**
+**Sprint 3 completed.**
 
 Next:
 
 ```text
-Sprint 3 — API Client
+Sprint 4 — Raw Data Layer
 ```
 
-The project currently has a safe repository and configuration foundation, but no Python API request implementation yet.
+The project currently has:
+
+* safe configuration loading
+* a reusable Twelve Data API client
+* network, HTTP, JSON, provider, and response-structure validation
+* a working end-to-end smoke test
+
+Raw responses are not yet saved to disk.
 
 ---
 
-# Sprint 1 — Feasibility Result
+# Completed Sprints
 
-Twelve Data passed the mandatory feasibility gate.
+## Sprint 1 — Feasibility, API Fundamentals, and Project Definition
+
+Twelve Data passed the feasibility gate.
 
 Verified using the real Basic 8 account:
 
@@ -71,51 +80,17 @@ API credits per minute: 8
 API credits per day: 800
 ```
 
-Successful endpoint:
+Verified:
 
-```text
-/time_series
-```
+* `/time_series` is available
+* `1day` interval works
+* approximately five years of daily history are available
+* required OHLCV fields are present
+* stocks and ETFs are supported
+* all approved initial symbols are available
+* real `401` and `429` provider behavior was observed
 
-Successful interval:
-
-```text
-1day
-```
-
-Verified historical access:
-
-```text
-Symbol: AAPL
-Requested range: 2021-01-01 to 2026-07-17
-Observations returned: 1,389
-Oldest observation: 2021-01-04
-```
-
-Verified response fields:
-
-```text
-datetime
-open
-high
-low
-close
-volume
-```
-
-Verified metadata:
-
-```text
-symbol
-interval
-currency
-exchange
-exchange_timezone
-mic_code
-type
-```
-
-Verified symbols:
+Approved initial assets:
 
 ```text
 AAPL
@@ -129,18 +104,6 @@ SPY
 QQQ
 ```
 
-Both stocks and ETFs are available.
-
-Observed provider errors:
-
-```text
-401
-→ missing or invalid API key
-
-429
-→ minute credit limit exceeded
-```
-
 Decision:
 
 ```text
@@ -149,7 +112,7 @@ Twelve Data is suitable for the project.
 
 ---
 
-# Sprint 2 — Repository and Configuration
+## Sprint 2 — Repository Setup and Configuration
 
 Project location:
 
@@ -157,7 +120,254 @@ Project location:
 ~/Project/Pytrying/financial_market_data_warehouse
 ```
 
-Current repository foundation:
+Created:
+
+```text
+financial_market_data_warehouse/
+├── bull.md/
+│   ├── DAILY_REPORT.md
+│   ├── PROJECT_STATE.md
+│   └── LEARNING_PROFILE.md
+├── src/
+│   ├── __init__.py
+│   ├── config.py
+│   └── main.py
+├── .env
+├── .env.example
+├── .gitignore
+├── requirements.txt
+└── .venv/
+```
+
+Implemented:
+
+```python
+get_twelve_data_api_key() -> str
+```
+
+Current configuration behavior:
+
+* loads values from `.env`
+* reads `TWELVE_DATA_API_KEY`
+* fails fast when the variable is missing
+* never prints the API key
+
+Missing configuration raises:
+
+```text
+RuntimeError:
+Missing required environment variable: TWELVE_DATA_API_KEY
+```
+
+---
+
+## Sprint 3 — API Client
+
+Created:
+
+```text
+src/api_client.py
+```
+
+Implemented:
+
+```python
+request_time_series(
+    symbol: str,
+    interval: str,
+) -> dict
+```
+
+The function currently:
+
+1. validates `symbol`
+2. validates `interval`
+3. loads the API key through `config.py`
+4. builds controlled query parameters
+5. sends a `GET` request to `/time_series`
+6. uses a request timeout
+7. handles network failures
+8. checks HTTP status
+9. decodes JSON
+10. detects provider-level errors
+11. validates the outer successful-response structure
+12. returns the validated raw provider dictionary
+
+Current endpoint:
+
+```text
+https://api.twelvedata.com/time_series
+```
+
+Current timeout:
+
+```text
+10 seconds
+```
+
+Current controlled parameters:
+
+```text
+symbol
+interval
+apikey
+```
+
+---
+
+# Current API Client Exceptions
+
+## `TwelveDataConnectionError`
+
+Represents failure to communicate with Twelve Data.
+
+Currently used for:
+
+```text
+requests.exceptions.Timeout
+requests.exceptions.ConnectionError
+```
+
+Example messages:
+
+```text
+Twelve Data request timed out
+Could not connect to Twelve Data
+```
+
+## `TwelveDataHTTPError`
+
+Represents HTTP `4xx` or `5xx` responses.
+
+It stores:
+
+```python
+status_code: int
+```
+
+and a human-readable message.
+
+Example:
+
+```text
+Twelve Data returned HTTP 404
+```
+
+The original Requests `HTTPError` is suppressed with:
+
+```python
+from None
+```
+
+Reason:
+
+Requests may include the complete URL in the traceback, and the query string contains the API key.
+
+## `TwelveDataAPIError`
+
+Represents provider or response-contract failures.
+
+Currently used for:
+
+* malformed JSON
+* provider payload with `status="error"`
+* non-dictionary JSON
+* missing or unexpected status
+* invalid `meta`
+* invalid `values`
+
+---
+
+# Current Response Validation
+
+A returned object must currently satisfy:
+
+```text
+top-level object is a dict
+status == "ok"
+meta is a dict
+values is a list
+```
+
+A provider error payload is checked before the general successful-status validation so its original message can be preserved.
+
+Conceptual success contract:
+
+```python
+{
+    "meta": {...},
+    "values": [...],
+    "status": "ok",
+}
+```
+
+The API client does not yet validate:
+
+* whether `values` is empty
+* individual observation fields
+* symbol agreement
+* interval agreement
+* numeric values
+* dates
+* OHLC relationships
+* duplicate dates
+* source ordering
+
+Those responsibilities belong to later transformation and validation sprints.
+
+---
+
+# Verified End-to-End Flow
+
+Current architecture:
+
+```text
+src/main.py
+    ↓
+src/api_client.py
+    ├── src/config.py
+    └── Twelve Data API
+```
+
+Successful smoke test:
+
+```text
+Symbol: AAPL
+Status: ok
+Observations: 30
+```
+
+The returned value is a validated raw Python dictionary.
+
+Prices, volume, dates, and observation order remain unchanged from the provider response.
+
+---
+
+# Security Incident and Decision
+
+During a deliberate invalid-symbol test, Requests included the full request URL in the original HTTP traceback.
+
+Because the API key is passed as a query parameter, it appeared in that URL.
+
+Actions completed:
+
+* the exposed API key was revoked
+* a new API key was created
+* `.env` was updated locally
+* the new key was not committed or shared
+* HTTP exception chaining was changed to `from None`
+
+Current security rule:
+
+```text
+Never expose, print, log, or preserve an exception chain that contains a secret-bearing request URL.
+```
+
+`.env` must remain ignored by Git.
+
+---
+
+# Current Repository Structure
 
 ```text
 financial_market_data_warehouse/
@@ -168,6 +378,7 @@ financial_market_data_warehouse/
 │
 ├── src/
 │   ├── __init__.py
+│   ├── api_client.py
 │   ├── config.py
 │   └── main.py
 │
@@ -178,69 +389,13 @@ financial_market_data_warehouse/
 └── .venv/
 ```
 
-Do not assume additional modules already exist.
+Do not assume additional modules exist.
 
-Files should continue to be added only when their responsibility becomes necessary.
-
----
-
-# Current Architecture
-
-```text
-src/main.py
-    ↓
-src/config.py
-    ↓
-.env
-```
-
-## `src/config.py`
-
-Current responsibility:
-
-* load variables from `.env`
-* read `TWELVE_DATA_API_KEY`
-* fail immediately when the required variable is missing
-* return the API key without printing it
-
-Current function:
-
-```python
-get_twelve_data_api_key() -> str
-```
-
-Missing configuration raises:
-
-```text
-RuntimeError:
-Missing required environment variable: TWELVE_DATA_API_KEY
-```
-
-## `src/main.py`
-
-Current responsibility:
-
-* act as the application entry point
-* validate startup configuration
-* print a successful startup message
-
-Run command:
-
-```bash
-python -m src.main
-```
-
-Current successful output:
-
-```text
-Financial Market Data Warehouse started successfully
-```
-
-The API key must never be printed or committed.
+Files should continue to be created only when their responsibility becomes necessary.
 
 ---
 
-# Environment and Dependencies
+# Current Environment and Commands
 
 Python version:
 
@@ -254,10 +409,17 @@ Activate environment:
 source .venv/bin/activate
 ```
 
-Installed dependency:
+Run project:
+
+```bash
+python -m src.main
+```
+
+Current dependencies include:
 
 ```text
 python-dotenv
+requests
 ```
 
 Dependencies are recorded in:
@@ -268,162 +430,52 @@ requirements.txt
 
 ---
 
-# Git and Secret Rules
-
-Ignored locally:
-
-```text
-.venv/
-.env
-__pycache__/
-*.pyc
-.DS_Store
-```
-
-Committed configuration template:
-
-```text
-.env.example
-```
-
-Required current variable:
-
-```env
-TWELVE_DATA_API_KEY=your_api_key_here
-```
-
-Rules:
-
-* `.env` remains local.
-* Real API keys must never enter source code.
-* Real API keys must never be pasted into documentation.
-* URLs containing secrets must not be logged.
-* Large raw market histories should not be committed.
-
----
-
-# Confirmed Source Contract
-
-A successful Twelve Data response currently looks conceptually like:
-
-```text
-response
-├── meta
-├── values
-└── status
-```
-
-`meta` is a JSON object describing the asset and request.
-
-`values` is a JSON array containing daily observations.
-
-`status` is:
-
-```text
-ok
-```
-
-for a successful provider response.
-
-Important source behavior:
-
-* numeric price and volume values currently arrive as strings
-* observations arrive newest-first in the responses tested
-* only trading days are returned
-* the pipeline must not depend blindly on source ordering
-* HTTP success and provider-level success must eventually be checked separately
-
-Numeric conversion and date conversion belong to a later transformation sprint.
-
----
-
-# Initial Asset Scope
-
-Current approved initial assets:
-
-```text
-AAPL
-MSFT
-NVDA
-AMZN
-GOOGL
-META
-JPM
-SPY
-QQQ
-```
-
-This list should eventually be configurable.
-
-Business logic must not be hard-coded specifically for these symbols.
-
----
-
 # Current Engineering Decisions
 
-* Use Twelve Data as the initial market-data provider.
-* Use daily data rather than intraday data.
-* Target approximately five years of history.
-* Use one controlled request per symbol.
-* Respect the 8-credit-per-minute limit.
-* Use environment variables for secrets.
-* Fail fast when required configuration is missing.
-* Keep provider-specific request logic outside `main.py`.
-* Do not build the complete folder structure in advance.
-* Do not introduce PostgreSQL or Docker before their planned sprints.
-* Do not implement retries prematurely.
-* Preserve successful raw API responses before transformation in a later sprint.
-* Keep API client logic separate from storage, transformation, analytics, and database logic.
+* Use Twelve Data as the initial provider.
+* Use daily market data.
+* Keep provider-specific logic inside `api_client.py`.
+* Load secrets only through `config.py`.
+* Validate local inputs before configuration or network work.
+* Always use a request timeout.
+* Separate network, HTTP, provider, JSON, and structure failures.
+* Translate Requests exceptions into project-specific exceptions.
+* Preserve HTTP status codes as structured exception data.
+* Do not expose secret-bearing URLs through tracebacks.
+* Return raw provider data without transformation.
+* Do not mix API communication with storage.
+* Do not introduce retries yet.
+* Do not introduce logging yet.
+* Do not add PostgreSQL or Docker before their planned sprints.
+* Add files only when their responsibility becomes necessary.
 
 ---
 
-# Next Sprint
+# API Client Responsibility Boundary
 
-## Sprint 3 — API Client
+`src/api_client.py` currently owns:
 
-Planned architecture:
-
-```text
-src/main.py
-    ↓
-src/api_client.py
-    ↓
-Twelve Data API
-```
-
-Learn before implementation:
-
-* the `requests` library
-* `requests.get()`
-* query parameters using `params`
+* Twelve Data endpoint
+* API-key retrieval
+* query parameters
 * request timeout
-* HTTP response objects
-* HTTP status codes
-* `raise_for_status()`
+* network communication
+* HTTP status handling
 * JSON decoding
-* malformed JSON
-* HTTP errors versus provider errors
-* API client dependency boundaries
-* custom exceptions
+* provider error detection
+* basic response-level validation
+* provider-specific exceptions
 
-Implementation target:
+It must not:
 
-Create a reusable Twelve Data client that:
-
-* receives controlled request inputs
-* loads the API key through `config.py`
-* calls `/time_series`
-* uses a timeout
-* checks HTTP failure
-* decodes JSON
-* detects provider-level failure
-* returns a validated raw response object
-
-Sprint 3 deliverable:
-
-```text
-A Python function returns a validated raw Twelve Data response.
-```
+* save JSON files
+* create DataFrames
+* convert numbers or dates
+* validate financial observations
+* connect to PostgreSQL
+* calculate financial metrics
+* create reports
+* contain warehouse logic
 
 ---
 
@@ -431,11 +483,16 @@ A Python function returns a validated raw Twelve Data response.
 
 Do not assume these exist:
 
-* `src/api_client.py`
-* raw JSON storage
-* data transformation
+* `src/raw_storage.py`
+* raw JSON files
+* raw data path strategy
+* JSON serialization
+* raw replay
+* transformation
 * Pandas DataFrames
-* data validation
+* numeric conversion
+* date conversion
+* domain validation
 * PostgreSQL
 * staging tables
 * incremental loading
@@ -448,7 +505,76 @@ Do not assume these exist:
 * Docker
 * scheduling
 
-These will be introduced gradually in their planned sprints.
+---
+
+# Next Sprint
+
+## Sprint 4 — Raw Data Layer
+
+Planned architecture:
+
+```text
+src/main.py
+    ↓
+src/api_client.py
+    ↓
+validated raw dict
+    ↓
+src/raw_storage.py
+    ↓
+local raw JSON file
+```
+
+Learn before implementation:
+
+* why raw source responses are preserved
+* raw zone versus transformed data
+* immutability
+* auditability
+* replayability
+* JSON serialization
+* `json.dump()`
+* `json.load()`
+* `pathlib.Path`
+* directory creation
+* encoding
+* file naming
+* timestamps and run metadata
+* atomic or safe file-writing considerations
+* secret-safe storage
+
+First implementation target:
+
+Create:
+
+```text
+src/raw_storage.py
+```
+
+and one focused function that saves one successful raw Twelve Data response as a JSON file.
+
+The first raw-storage function should:
+
+* receive an already validated raw dictionary
+* create its required directory
+* serialize the dictionary as JSON
+* use a controlled path
+* return the saved file path
+
+Do not yet implement:
+
+* transformation
+* PostgreSQL
+* multi-symbol orchestration
+* incremental loading
+* retries
+* complete raw-storage architecture
+
+Sprint 4 deliverable:
+
+```text
+A successful API response can be preserved and replayed without another API request.
+```
 
 ---
 
@@ -461,12 +587,10 @@ For every new concept:
 3. Explain where it belongs in the architecture.
 4. Teach the exact syntax.
 5. Show a small unrelated example.
-6. Explain important mistakes.
-7. Give one focused project task.
+6. Explain common mistakes.
+7. Give one focused task.
 8. Let the user implement it.
 9. Review only important issues.
-
-Do not provide the complete API client before the required concepts are taught.
 
 Default language for Project 3 sessions:
 
@@ -474,7 +598,7 @@ Default language for Project 3 sessions:
 Hebrew
 ```
 
-Code, commands, identifiers, database names, and technical syntax remain in English.
+Code, identifiers, commands, database names, and technical syntax remain in English.
 
 ```
 ```

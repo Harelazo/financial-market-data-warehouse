@@ -1,10 +1,9 @@
-
 ````markdown
 # DAILY_REPORT.md
 
 ## Date
 
-2026-07-18
+2026-07-19
 
 ## Project
 
@@ -12,102 +11,163 @@ Project 3 — Financial Market Data Warehouse
 
 ## Completed Today
 
-### Sprint 1 — Feasibility, API Fundamentals, and Project Definition
+### Sprint 3 — API Client
 
-Twelve Data passed the feasibility gate.
-
-Verified with the real free account:
-
-- Plan: Basic 8
-- 8 API credits per minute
-- 800 API credits per day
-- `/time_series` works with `1day`
-- More than five years of AAPL history are available
-- AAPL returned 1,389 daily observations from 2021-01-04
-- Required OHLCV fields are available
-- Metadata includes symbol, currency, exchange, timezone, MIC code, and asset type
-- All proposed assets are available:
-  - AAPL
-  - MSFT
-  - NVDA
-  - AMZN
-  - GOOGL
-  - META
-  - JPM
-  - SPY
-  - QQQ
-- Confirmed real provider errors:
-  - `401` for an invalid or missing API key
-  - `429` when the minute credit limit is exceeded
-
-Decision: Twelve Data is suitable for the project.
-
-### Sprint 2 — Repository Setup and Configuration
-
-Created the project at:
+Created:
 
 ```text
-~/Project/Pytrying/financial_market_data_warehouse
+src/api_client.py
 ````
 
-Completed:
+Implemented:
 
-* Initialized Git on `main`
-* Created and activated `.venv`
-* Created `.gitignore`
-* Created local `.env`
-* Created safe `.env.example`
-* Installed `python-dotenv`
-* Created `requirements.txt`
-* Created `src/__init__.py`
-* Created `src/config.py`
-* Implemented `get_twelve_data_api_key()`
-* Added fail-fast validation for missing configuration
-* Created `src/main.py`
-* Added the basic application entry point
-* Verified both successful startup and missing-configuration failure
+* `request_time_series(symbol, interval)`
+* API key loading through `src/config.py`
+* Twelve Data `/time_series` request
+* query parameters with `params`
+* request timeout
+* HTTP status validation with `raise_for_status()`
+* JSON decoding
+* provider-level error detection
+* basic successful-response structure validation
+* input validation for `symbol` and `interval`
 
-Current run command:
+Created custom exceptions:
 
-```bash
-source .venv/bin/activate
-python -m src.main
+```text
+TwelveDataAPIError
+TwelveDataConnectionError
+TwelveDataHTTPError
 ```
+
+Handled:
+
+* request timeout
+* connection failure
+* HTTP errors
+* invalid JSON
+* provider error payloads
+* unexpected JSON structure
+* missing or invalid `meta` and `values`
+* unexpected provider status
+
+`TwelveDataHTTPError` preserves the HTTP status code as structured data:
+
+```python
+error.status_code
+```
+
+HTTP exception chaining is suppressed with `from None` because Requests may include the full request URL, including the API key, in the original traceback.
+
+A real invalid-symbol request confirmed:
+
+```text
+HTTP 404
+→ TwelveDataHTTPError
+```
+
+The exposed API key was revoked and replaced.
+
+## Verified End-to-End
+
+Current flow:
+
+```text
+src/main.py
+    ↓
+src/api_client.py
+    ↓
+Twelve Data API
+    ↓
+validated raw Python dict
+```
+
+Successful smoke test:
+
+```text
+Symbol: AAPL
+Status: ok
+Observations: 30
+```
+
+The API client now returns the original successful provider data without transforming prices, dates, ordering, or observations.
+
+## Key Lessons
+
+* `requests.get()` returns a `Response`, not decoded data.
+* `params` safely constructs query parameters.
+* `timeout` prevents indefinite waiting.
+* HTTP success and provider success are separate checks.
+* Valid JSON does not guarantee the expected response structure.
+* Specific exceptions should be caught before broader ones.
+* Custom exceptions hide library-specific details from the rest of the project.
+* Exceptions can store structured information in addition to a readable message.
+* `raise ... from error` preserves the original cause.
+* `raise ... from None` is appropriate when the original exception may expose secrets.
+* Validation order matters because `raise` stops execution immediately.
+* Local input should be validated before configuration loading or network work.
 
 ## Current Architecture
 
 ```text
 src/main.py
     ↓
-src/config.py
-    ↓
-.env
+src/api_client.py
+    ├── src/config.py
+    └── Twelve Data API
 ```
 
-The project currently validates configuration only. It does not yet make API requests from Python.
+`api_client.py` currently owns:
+
+* provider URL
+* API parameters
+* API-key retrieval
+* timeout
+* network error translation
+* HTTP error translation
+* JSON decoding
+* provider error detection
+* basic response-level validation
+
+It does not yet own:
+
+* raw file storage
+* transformation
+* numeric conversion
+* date conversion
+* Pandas
+* database loading
+* retries
+* logging
+* automated tests
 
 ## Next Session
 
-Start Sprint 3 — API Client.
+Start Sprint 4 — Raw Data Layer.
 
 Learn before implementation:
 
-* `requests`
-* query parameters with `params`
-* request timeout
-* HTTP response status
-* `raise_for_status()`
-* JSON decoding
-* HTTP errors versus Twelve Data provider errors
-* API-client responsibility boundaries
+* why raw source responses are preserved
+* immutable raw data
+* JSON serialization
+* `json.dump()` and `json.load()`
+* `pathlib.Path`
+* directory creation
+* file naming and run metadata
+* replayability
+* secret-safe raw storage
 
 First target:
 
-Create one focused reusable function in `src/api_client.py` that requests Twelve Data time-series data and returns a validated raw response.
+Create one focused function in:
 
-Do not implement raw storage, transformation, PostgreSQL, retries, or the complete API client architecture yet.
-
+```text
+src/raw_storage.py
 ```
 
-Sprint 3’s planned deliverable is a reusable client that returns a validated raw response, while storage and normalization remain for later sprints. :contentReference[oaicite:0]{index=0}
+that saves one successful raw Twelve Data response as a JSON file.
+
+Do not implement transformation, PostgreSQL, incremental loading, or the complete raw-storage architecture yet.
+
+```
 ```
