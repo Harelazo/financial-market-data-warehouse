@@ -3,7 +3,7 @@
 
 ## Date
 
-2026-07-19
+2026-07-20
 
 ## Project
 
@@ -11,101 +11,163 @@ Project 3 — Financial Market Data Warehouse
 
 ## Completed Today
 
-### Sprint 3 — API Client
+### Sprint 4 — Raw Data Layer
 
 Created:
 
 ```text
-src/api_client.py
+src/raw_storage.py
 ````
 
 Implemented:
 
-* `request_time_series(symbol, interval)`
-* API key loading through `src/config.py`
-* Twelve Data `/time_series` request
-* query parameters with `params`
-* request timeout
-* HTTP status validation with `raise_for_status()`
-* JSON decoding
-* provider-level error detection
-* basic successful-response structure validation
-* input validation for `symbol` and `interval`
-
-Created custom exceptions:
-
-```text
-TwelveDataAPIError
-TwelveDataConnectionError
-TwelveDataHTTPError
+```python
+save_raw_response(
+    data: dict,
+    file_path: Path,
+) -> Path
 ```
-
-Handled:
-
-* request timeout
-* connection failure
-* HTTP errors
-* invalid JSON
-* provider error payloads
-* unexpected JSON structure
-* missing or invalid `meta` and `values`
-* unexpected provider status
-
-`TwelveDataHTTPError` preserves the HTTP status code as structured data:
 
 ```python
-error.status_code
+validate_filename_component(
+    value: str,
+) -> str
 ```
 
-HTTP exception chaining is suppressed with `from None` because Requests may include the full request URL, including the API key, in the original traceback.
+```python
+build_raw_filename(
+    symbol: str,
+    interval: str,
+    captured_at: datetime,
+) -> str
+```
 
-A real invalid-symbol request confirmed:
+```python
+build_raw_file_path(
+    symbol: str,
+    interval: str,
+) -> Path
+```
+
+```python
+store_raw_response(
+    data: dict,
+    symbol: str,
+    interval: str,
+) -> Path
+```
+
+```python
+load_raw_response(
+    file_path: Path,
+) -> dict
+```
+
+## Current Raw Storage Behavior
+
+A successful validated API response is now:
 
 ```text
-HTTP 404
-→ TwelveDataHTTPError
+requested from Twelve Data
+→ returned as a raw Python dict
+→ saved as JSON
+→ loaded again for replay
 ```
 
-The exposed API key was revoked and replaced.
-
-## Verified End-to-End
-
-Current flow:
+Raw files are stored under:
 
 ```text
-src/main.py
-    ↓
-src/api_client.py
-    ↓
-Twelve Data API
-    ↓
-validated raw Python dict
+data/raw/YYYY/MM/DD/
 ```
 
-Successful smoke test:
+Example:
 
 ```text
-Symbol: AAPL
-Status: ok
-Observations: 30
+data/raw/2026/07/20/AAPL_1day_20260720T141530123456Z.json
 ```
 
-The API client now returns the original successful provider data without transforming prices, dates, ordering, or observations.
+File names include:
+
+* symbol
+* interval
+* UTC timestamp
+* microseconds
+* `Z` suffix indicating UTC
+
+Raw files are opened with:
+
+```python
+mode="x"
+```
+
+This prevents an existing raw file from being overwritten.
+
+Required parent directories are created automatically with:
+
+```python
+mkdir(
+    parents=True,
+    exist_ok=True,
+)
+```
+
+## Filename Safety
+
+`symbol` and `interval` are validated before being inserted into a file name.
+
+Allowed characters:
+
+```text
+letters
+numbers
+_
+-
+.
+```
+
+Invalid or unsafe values raise `ValueError`.
+
+This protects the storage path from accidental separators and path traversal values such as:
+
+```text
+../
+/
+```
+
+## Replay Verification
+
+The complete flow was tested successfully:
+
+```text
+API response
+→ save JSON
+→ load JSON
+→ compare with original dict
+```
+
+Verified result:
+
+```text
+Replay matches original: True
+```
+
+The generated raw JSON file was confirmed on disk.
 
 ## Key Lessons
 
-* `requests.get()` returns a `Response`, not decoded data.
-* `params` safely constructs query parameters.
-* `timeout` prevents indefinite waiting.
-* HTTP success and provider success are separate checks.
-* Valid JSON does not guarantee the expected response structure.
-* Specific exceptions should be caught before broader ones.
-* Custom exceptions hide library-specific details from the rest of the project.
-* Exceptions can store structured information in addition to a readable message.
-* `raise ... from error` preserves the original cause.
-* `raise ... from None` is appropriate when the original exception may expose secrets.
-* Validation order matters because `raise` stops execution immediately.
-* Local input should be validated before configuration loading or network work.
+* The Raw Layer preserves source data before transformation.
+* Raw preservation supports replayability, debugging and auditability.
+* `json.dump()` serializes Python data into a JSON file.
+* `json.load()` deserializes JSON back into Python data.
+* `Path.parent` returns all path components before the final name.
+* `Path.open()` uses the complete path to create or open the file.
+* `mkdir(parents=True, exist_ok=True)` creates missing directory trees safely.
+* `mode="x"` prevents silent overwriting.
+* One logical storage event should use one captured timestamp.
+* UTC makes pipeline timestamps consistent across machines and environments.
+* Microseconds reduce file-name collisions.
+* External values must be validated before being used in file paths.
+* Type hints guide static analysis but do not always require duplicate runtime checks.
 
 ## Current Architecture
 
@@ -115,59 +177,33 @@ src/main.py
 src/api_client.py
     ├── src/config.py
     └── Twelve Data API
+    ↓
+validated raw dict
+    ↓
+src/raw_storage.py
+    ↓
+data/raw/YYYY/MM/DD/*.json
+    ↓
+load_raw_response()
+    ↓
+replayable raw dict
 ```
-
-`api_client.py` currently owns:
-
-* provider URL
-* API parameters
-* API-key retrieval
-* timeout
-* network error translation
-* HTTP error translation
-* JSON decoding
-* provider error detection
-* basic response-level validation
-
-It does not yet own:
-
-* raw file storage
-* transformation
-* numeric conversion
-* date conversion
-* Pandas
-* database loading
-* retries
-* logging
-* automated tests
 
 ## Next Session
 
-Start Sprint 4 — Raw Data Layer.
+Continue Sprint 4 — Raw Data Layer.
 
-Learn before implementation:
+Likely remaining topics:
 
-* why raw source responses are preserved
-* immutable raw data
-* JSON serialization
-* `json.dump()` and `json.load()`
-* `pathlib.Path`
-* directory creation
-* file naming and run metadata
-* replayability
-* secret-safe raw storage
+* raw metadata and storage contract
+* whether metadata should be embedded or stored separately
+* stronger loading validation
+* safe or atomic file writing
+* deciding which raw files belong in Git
+* small sanitized replay fixture
+* final Sprint 4 review
 
-First target:
-
-Create one focused function in:
-
-```text
-src/raw_storage.py
-```
-
-that saves one successful raw Twelve Data response as a JSON file.
-
-Do not implement transformation, PostgreSQL, incremental loading, or the complete raw-storage architecture yet.
+Do not begin transformation, Pandas, PostgreSQL or incremental loading yet.
 
 ```
 ```
