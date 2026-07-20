@@ -9,7 +9,7 @@ Financial Market Data Warehouse
 
 # Project Goal
 
-Build a production-style Data Engineering pipeline that:
+Build a production-style Data Engineering pipeline:
 
 ```text
 Twelve Data API
@@ -20,7 +20,7 @@ Twelve Data API
 → Analytical Warehouse
 → SQL Analytics
 → Reports and Portfolio Outputs
-````
+```
 
 The project should demonstrate:
 
@@ -28,12 +28,13 @@ The project should demonstrate:
 * secrets management
 * raw data preservation
 * replayability
+* transformation and normalization
+* PostgreSQL
 * incremental loading
 * upserts and deduplication
-* idempotent pipeline execution
-* PostgreSQL
-* data warehouse modeling
+* idempotent execution
 * pipeline run and state tracking
+* data warehouse modeling
 * analytical SQL
 * automated testing
 * Docker
@@ -50,32 +51,33 @@ Completed:
 Sprint 1 — Feasibility
 Sprint 2 — Repository Setup and Configuration
 Sprint 3 — API Client
-```
-
-Current sprint:
-
-```text
 Sprint 4 — Raw Data Layer
 ```
 
-Sprint 4 is in progress.
+Next sprint:
 
-The core raw-storage flow is working:
+```text
+Sprint 5 — Transformation and Normalization
+```
+
+The current working flow is:
 
 ```text
 Twelve Data API
 → validated raw dict
-→ local JSON file
-→ loaded raw dict for replay
+→ immutable raw JSON
+→ metadata sidecar
+→ replayable Python dict
 ```
 
-A real response was saved, loaded again and successfully matched the original data.
-
-Verified:
+Sprint 4 deliverable was achieved:
 
 ```text
-Replay matches original: True
+Successful API responses can be preserved, identified and replayed safely
+without another Twelve Data request.
 ```
+
+This matches the original project plan for the Raw Data Layer. :contentReference[oaicite:0]{index=0}
 
 ---
 
@@ -98,7 +100,7 @@ Verified:
 * `1day` interval works
 * historical daily OHLCV data is available
 * stocks and ETFs are supported
-* the selected initial assets are available
+* selected initial assets are available
 * real provider error behavior was observed
 
 Approved initial assets:
@@ -144,11 +146,11 @@ Implemented:
 get_twelve_data_api_key() -> str
 ```
 
-Current configuration behavior:
+Configuration behavior:
 
 * loads `.env`
 * reads `TWELVE_DATA_API_KEY`
-* fails clearly when the value is missing
+* raises a clear error when missing
 * never prints or commits the API key
 * keeps `.env` outside Git
 
@@ -231,7 +233,7 @@ The API client does not transform dates, prices, volume, ordering or individual 
 
 ---
 
-# Sprint 4 — Raw Data Layer
+## Sprint 4 — Raw Data Layer
 
 Created:
 
@@ -266,6 +268,7 @@ build_raw_filename(
 build_raw_file_path(
     symbol: str,
     interval: str,
+    captured_at: datetime,
 ) -> Path
 ```
 
@@ -283,15 +286,42 @@ load_raw_response(
 ) -> dict
 ```
 
-## Current Storage Flow
+```python
+build_raw_metadata(
+    symbol: str,
+    interval: str,
+    captured_at: datetime,
+    raw_file_path: Path,
+) -> dict
+```
+
+```python
+build_raw_metadata_path(
+    raw_file_path: Path,
+) -> Path
+```
+
+```python
+store_raw_metadata(
+    symbol: str,
+    interval: str,
+    captured_at: datetime,
+    raw_file_path: Path,
+) -> Path
+```
+
+---
+
+# Raw Storage Contract
+
+A successful API response is preserved before any transformation:
 
 ```text
 validated raw dict
-→ build safe filename
-→ build date-partitioned path
-→ create directories
-→ serialize JSON
-→ save immutable raw file
+→ safe filename
+→ date-partitioned path
+→ immutable raw JSON
+→ metadata sidecar
 ```
 
 Raw files are stored under:
@@ -304,10 +334,11 @@ Example:
 
 ```text
 data/raw/2026/07/20/
-└── AAPL_1day_20260720T141530123456Z.json
+├── AAPL_1day_20260720T155923241381Z.json
+└── AAPL_1day_20260720T155923241381Z.metadata.json
 ```
 
-The filename contains:
+The raw filename contains:
 
 ```text
 symbol
@@ -317,22 +348,32 @@ microseconds
 Z suffix
 ```
 
-## Current Raw Storage Decisions
+---
 
-* Use `pathlib.Path`.
-* Store raw responses before transformation.
-* Use one captured timestamp for one storage operation.
-* Use timezone-aware UTC.
-* Include microseconds to reduce filename collisions.
-* Use `mode="x"` to prevent silent overwriting.
-* Create missing directories with `parents=True`.
-* Use UTF-8 explicitly.
-* Save human-readable JSON with `indent=2`.
-* Keep API communication separate from storage.
-* Validate external values before using them in filenames.
-* Do not silently sanitize filename values.
+# One Storage Event, One Timestamp
 
-Allowed filename-component characters:
+`store_raw_response()` captures one timezone-aware UTC timestamp:
+
+```python
+captured_at = datetime.now(timezone.utc)
+```
+
+The same timestamp is reused for:
+
+* year, month and day partitioning
+* raw filename
+* metadata timestamp
+* relationship between the raw file and its sidecar
+
+No second timestamp is generated during the same storage event.
+
+---
+
+# Filename Safety
+
+External values are validated before being used in filenames.
+
+Allowed characters:
 
 ```text
 letters
@@ -342,9 +383,98 @@ _
 .
 ```
 
-Unsafe separators and path traversal values are rejected with `ValueError`.
+Invalid values raise:
 
-## Replayability
+```python
+ValueError
+```
+
+Unsafe examples include:
+
+```text
+../
+/
+AAPL/backup
+```
+
+Values are validated deliberately and are not silently sanitized.
+
+---
+
+# Raw Metadata Sidecar
+
+The provider response remains unchanged.
+
+Pipeline audit metadata is stored in a separate sidecar file:
+
+```text
+<raw filename>.json
+<raw filename>.metadata.json
+```
+
+Metadata fields:
+
+```text
+source
+endpoint
+symbol
+interval
+captured_at
+raw_file_path
+```
+
+Example:
+
+```json
+{
+  "source": "twelve_data",
+  "endpoint": "time_series",
+  "symbol": "AAPL",
+  "interval": "1day",
+  "captured_at": "2026-07-20T15:59:23.241381+00:00",
+  "raw_file_path": "data/raw/2026/07/20/AAPL_1day_20260720T155923241381Z.json"
+}
+```
+
+Metadata does not contain:
+
+```text
+API key
+secret-bearing request URL
+headers
+account information
+```
+
+---
+
+# Atomic File Writing
+
+Raw and metadata files are not written directly to their final path.
+
+Current flow:
+
+```text
+build temporary .tmp path
+→ serialize complete JSON
+→ replace final path
+```
+
+If serialization or writing fails:
+
+```text
+temporary file is deleted
+original exception is raised again
+```
+
+Existing final files are not silently overwritten.
+
+The current implementation protects against incomplete final files during normal single-process execution.
+
+Parallel-write race conditions are not handled yet and are outside the current scope.
+
+---
+
+# Loading and Replay Contract
 
 Implemented:
 
@@ -354,6 +484,34 @@ raw JSON file
 → Python dict
 ```
 
+`load_raw_response()` verifies that the top-level JSON value is a dictionary.
+
+If the file contains valid JSON but not a JSON object:
+
+```python
+ValueError(
+    "raw response file must contain a JSON object"
+)
+```
+
+It does not yet validate:
+
+```text
+meta
+values
+status
+individual market observations
+OHLC relationships
+numeric values
+dates
+```
+
+Those responsibilities belong to later transformation and validation stages.
+
+---
+
+# Replay Verification
+
 Verified end-to-end:
 
 ```text
@@ -361,7 +519,7 @@ API request
 → validated raw dict
 → raw JSON file
 → load from disk
-→ compare with original
+→ compare with original dict
 ```
 
 Result:
@@ -370,7 +528,90 @@ Result:
 Replay matches original: True
 ```
 
-This allows later transformation and validation to run without consuming another API request.
+This allows future processing without consuming another API request.
+
+---
+
+# Sanitized Replay Fixture
+
+Created:
+
+```text
+tests/fixtures/twelve_data_aapl_daily_sample.json
+```
+
+The fixture includes:
+
+* realistic Twelve Data metadata
+* `status: ok`
+* three daily observations
+* original string-based numeric values
+* no secrets
+* no request URL
+* no account information
+
+Verified fixture replay:
+
+```text
+AAPL
+ok
+3
+```
+
+Purpose:
+
+```text
+development
+future transformation tests
+future validation tests
+replay without internet
+replay without API credits
+deterministic examples
+```
+
+---
+
+# Git Data Policy
+
+Real generated raw data is local and ignored by Git.
+
+Current `.gitignore` behavior includes:
+
+```gitignore
+data/raw/*
+!data/raw/.gitkeep
+*.tmp
+```
+
+Added:
+
+```text
+data/raw/.gitkeep
+```
+
+`.gitkeep` is an empty conventional placeholder that allows Git to preserve the directory structure even though Git does not track empty directories.
+
+Previously tracked raw files were removed from the Git index without deleting the local copies.
+
+Committed data should include:
+
+```text
+source code
+documentation
+small sanitized fixtures
+configuration examples
+```
+
+Do not commit:
+
+```text
+real growing raw histories
+API keys
+.env
+temporary files
+database volumes
+secret-bearing URLs
+```
 
 ---
 
@@ -386,13 +627,22 @@ src/api_client.py
 validated raw dict
     ↓
 src/raw_storage.py
-    ├── filename validation
-    ├── UTC timestamped naming
-    ├── date-partitioned paths
-    ├── immutable JSON writing
-    └── raw replay loading
+    ├── filename-component validation
+    ├── one UTC capture timestamp
+    ├── timestamped raw filename
+    ├── date-partitioned path
+    ├── atomic JSON writing
+    ├── immutable source preservation
+    ├── metadata sidecar
+    └── replay loading contract
     ↓
 data/raw/YYYY/MM/DD/*.json
+```
+
+A small replay fixture is stored separately:
+
+```text
+tests/fixtures/twelve_data_aapl_daily_sample.json
 ```
 
 ---
@@ -408,10 +658,7 @@ financial_market_data_warehouse/
 │
 ├── data/
 │   └── raw/
-│       └── YYYY/
-│           └── MM/
-│               └── DD/
-│                   └── *.json
+│       └── .gitkeep
 │
 ├── src/
 │   ├── __init__.py
@@ -419,6 +666,10 @@ financial_market_data_warehouse/
 │   ├── config.py
 │   ├── main.py
 │   └── raw_storage.py
+│
+├── tests/
+│   └── fixtures/
+│       └── twelve_data_aapl_daily_sample.json
 │
 ├── .env
 ├── .env.example
@@ -459,12 +710,13 @@ Owns:
 * HTTP handling
 * JSON decoding
 * provider error detection
-* basic response-contract validation
+* basic outer response validation
 
 Must not:
 
 * save raw files
 * create DataFrames
+* convert numeric values
 * transform observations
 * connect to PostgreSQL
 * contain warehouse logic
@@ -475,10 +727,14 @@ Owns:
 
 * safe raw filenames
 * raw directory paths
+* timestamped storage events
 * directory creation
 * JSON serialization
-* immutable raw-file writing
-* raw-response loading for replay
+* atomic file writing
+* immutable raw preservation
+* audit metadata sidecars
+* loading raw responses for replay
+* basic top-level JSON-object validation
 
 Must not:
 
@@ -486,7 +742,7 @@ Must not:
 * load secrets
 * convert numeric values
 * convert dates
-* validate financial observations
+* validate OHLC relationships
 * create DataFrames
 * connect to PostgreSQL
 * calculate analytics
@@ -497,11 +753,18 @@ Currently coordinates:
 
 ```text
 request
-→ save
+→ save raw response and metadata
+→ load raw response
 → replay verification
 ```
 
-It should not own raw path or JSON-writing details.
+It should not own:
+
+* filename construction
+* JSON writing
+* metadata structure
+* transformation logic
+* database logic
 
 ---
 
@@ -510,9 +773,50 @@ It should not own raw path or JSON-writing details.
 * Never expose or log the API key.
 * Never preserve secret-bearing request URLs in tracebacks.
 * Keep `.env` ignored by Git.
-* Do not place secrets inside raw files.
+* Do not place secrets inside raw or metadata files.
 * Validate external values before using them in filesystem paths.
 * Do not silently overwrite existing raw source files.
+* Do not commit growing real raw datasets.
+
+---
+
+# Next Sprint
+
+## Sprint 5 — Transformation and Normalization
+
+Goal:
+
+```text
+raw Twelve Data response
+→ clean normalized market-data representation
+```
+
+Topics to learn:
+
+* nested JSON
+* source metadata versus observations
+* normalization
+* transformation contracts
+* typed records versus DataFrames
+* numeric-string conversion
+* date conversion
+* preserving source context
+* separation between transformation and validation
+
+Planned implementation areas:
+
+```text
+parse provider metadata
+extract values observations
+convert numeric strings
+convert date strings
+attach symbol and source context
+produce a clear normalized result
+```
+
+The exact transformation output contract must be taught and decided before implementation.
+
+Do not automatically choose Pandas before comparing it with typed Python records.
 
 ---
 
@@ -520,14 +824,13 @@ It should not own raw path or JSON-writing details.
 
 Do not assume these exist:
 
-* complete raw metadata contract
-* atomic file writing
-* sanitized raw fixture
-* transformation
-* Pandas DataFrames
+* `transform.py`
+* normalized price records
+* DataFrames
 * numeric conversion
 * date conversion
 * financial-domain validation
+* rejection structures
 * PostgreSQL
 * staging tables
 * incremental extraction
@@ -542,32 +845,6 @@ Do not assume these exist:
 * Docker
 * scheduling
 * reports
-
----
-
-# Next Steps
-
-Continue and finish Sprint 4 — Raw Data Layer.
-
-Remaining decisions and work:
-
-* define the raw-storage contract
-* decide what audit metadata belongs with a raw response
-* decide whether metadata should be embedded or separate
-* validate loaded raw JSON structure deliberately
-* learn safe or atomic file writing
-* decide whether real raw files remain ignored by Git
-* create a small sanitized replay fixture
-* perform final Sprint 4 review
-
-Sprint 4 deliverable:
-
-```text
-Successful API responses can be preserved, identified and replayed safely
-without another Twelve Data request.
-```
-
-Do not begin transformation, Pandas, PostgreSQL or incremental loading until Sprint 4 is complete.
 
 ---
 
@@ -593,5 +870,7 @@ Hebrew
 
 Code, identifiers, commands and technical syntax remain in English.
 
-```
-```
+Do not provide complete project files unless explicitly requested.
+
+Prioritize learning, architecture and engineering reasoning over quickly producing many functions.
+````

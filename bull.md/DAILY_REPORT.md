@@ -13,68 +13,21 @@ Project 3 — Financial Market Data Warehouse
 
 ### Sprint 4 — Raw Data Layer
 
-Created:
+Sprint 4 was completed.
+
+Implemented and verified the complete raw-storage flow:
 
 ```text
-src/raw_storage.py
-````
-
-Implemented:
-
-```python
-save_raw_response(
-    data: dict,
-    file_path: Path,
-) -> Path
+Twelve Data API
+→ validated raw dict
+→ immutable raw JSON
+→ metadata sidecar JSON
+→ replay loading
 ```
 
-```python
-validate_filename_component(
-    value: str,
-) -> str
-```
+## Raw Storage
 
-```python
-build_raw_filename(
-    symbol: str,
-    interval: str,
-    captured_at: datetime,
-) -> str
-```
-
-```python
-build_raw_file_path(
-    symbol: str,
-    interval: str,
-) -> Path
-```
-
-```python
-store_raw_response(
-    data: dict,
-    symbol: str,
-    interval: str,
-) -> Path
-```
-
-```python
-load_raw_response(
-    file_path: Path,
-) -> dict
-```
-
-## Current Raw Storage Behavior
-
-A successful validated API response is now:
-
-```text
-requested from Twelve Data
-→ returned as a raw Python dict
-→ saved as JSON
-→ loaded again for replay
-```
-
-Raw files are stored under:
+Raw responses are stored under:
 
 ```text
 data/raw/YYYY/MM/DD/
@@ -83,91 +36,145 @@ data/raw/YYYY/MM/DD/
 Example:
 
 ```text
-data/raw/2026/07/20/AAPL_1day_20260720T141530123456Z.json
+AAPL_1day_20260720T155923241381Z.json
 ```
 
-File names include:
+The filename includes:
 
 * symbol
 * interval
 * UTC timestamp
 * microseconds
-* `Z` suffix indicating UTC
+* `Z` suffix
 
-Raw files are opened with:
+One `captured_at` timestamp is created per storage event and reused for:
 
-```python
-mode="x"
+* directory partitioning
+* raw filename
+* metadata
+
+## Raw Metadata
+
+Each raw response now receives a sidecar file:
+
+```text
+AAPL_1day_<timestamp>.json
+AAPL_1day_<timestamp>.metadata.json
 ```
 
-This prevents an existing raw file from being overwritten.
+Metadata includes:
 
-Required parent directories are created automatically with:
+```text
+source
+endpoint
+symbol
+interval
+captured_at
+raw_file_path
+```
+
+The provider response remains unchanged.
+
+Pipeline metadata is stored separately rather than being inserted into the raw response.
+
+## Safe File Writing
+
+Raw and metadata files are written atomically:
+
+```text
+write temporary .tmp file
+→ complete JSON serialization
+→ replace final path
+```
+
+If writing fails:
+
+```text
+temporary file is removed
+original exception is re-raised
+```
+
+Existing final files are not silently overwritten.
+
+## Loading Contract
+
+`load_raw_response()` now verifies that the top-level JSON value is a dictionary.
+
+Valid JSON with an invalid top-level type raises:
 
 ```python
-mkdir(
-    parents=True,
-    exist_ok=True,
+ValueError(
+    "raw response file must contain a JSON object"
 )
 ```
 
-## Filename Safety
+Provider-field and financial-data validation remain outside `raw_storage.py`.
 
-`symbol` and `interval` are validated before being inserted into a file name.
+## Replay Fixture
 
-Allowed characters:
-
-```text
-letters
-numbers
-_
--
-.
-```
-
-Invalid or unsafe values raise `ValueError`.
-
-This protects the storage path from accidental separators and path traversal values such as:
+Created:
 
 ```text
-../
-/
+tests/fixtures/twelve_data_aapl_daily_sample.json
 ```
 
-## Replay Verification
+The fixture:
 
-The complete flow was tested successfully:
+* contains a sanitized Twelve Data response
+* includes metadata and three observations
+* contains no API key or secret-bearing URL
+* can be committed to Git
+* can be replayed without API credits or internet access
+
+Fixture replay was verified:
 
 ```text
-API response
-→ save JSON
-→ load JSON
-→ compare with original dict
+Symbol: AAPL
+Status: ok
+Observations: 3
 ```
 
-Verified result:
+## Git Data Policy
+
+Real generated raw files are no longer stored in Git.
+
+Updated `.gitignore` so that:
 
 ```text
-Replay matches original: True
+data/raw/*
 ```
 
-The generated raw JSON file was confirmed on disk.
+is ignored.
+
+Added:
+
+```text
+data/raw/.gitkeep
+```
+
+This preserves the empty raw-directory structure in Git while keeping real raw data local.
+
+Previously tracked raw files were removed from the Git index without deleting the local copies.
+
+Temporary files are also ignored:
+
+```text
+*.tmp
+```
 
 ## Key Lessons
 
-* The Raw Layer preserves source data before transformation.
-* Raw preservation supports replayability, debugging and auditability.
-* `json.dump()` serializes Python data into a JSON file.
-* `json.load()` deserializes JSON back into Python data.
-* `Path.parent` returns all path components before the final name.
-* `Path.open()` uses the complete path to create or open the file.
-* `mkdir(parents=True, exist_ok=True)` creates missing directory trees safely.
-* `mode="x"` prevents silent overwriting.
-* One logical storage event should use one captured timestamp.
-* UTC makes pipeline timestamps consistent across machines and environments.
-* Microseconds reduce file-name collisions.
-* External values must be validated before being used in file paths.
-* Type hints guide static analysis but do not always require duplicate runtime checks.
+* Audit metadata describes the ingestion event, not the provider payload.
+* A sidecar file preserves both source fidelity and operational context.
+* One logical storage event should use one timestamp.
+* `datetime.isoformat()` produces a JSON-safe audit timestamp.
+* `Path.as_posix()` produces a portable path string.
+* `Path.stem` and `Path.with_name()` help derive related file paths.
+* A type hint does not validate data at runtime.
+* Atomic writing reduces the risk of incomplete final files.
+* Cleanup with `except Exception` and `raise` preserves the original error.
+* Git should contain code, documentation and small deterministic fixtures—not growing raw datasets.
+* `.gitkeep` is a conventional placeholder because Git does not track empty directories.
 
 ## Current Architecture
 
@@ -175,35 +182,45 @@ The generated raw JSON file was confirmed on disk.
 src/main.py
     ↓
 src/api_client.py
-    ├── src/config.py
-    └── Twelve Data API
     ↓
 validated raw dict
     ↓
 src/raw_storage.py
+    ├── safe filename validation
+    ├── one UTC capture timestamp
+    ├── date-partitioned raw path
+    ├── atomic JSON writing
+    ├── immutable raw response
+    ├── metadata sidecar
+    └── replay loading contract
     ↓
-data/raw/YYYY/MM/DD/*.json
-    ↓
-load_raw_response()
-    ↓
-replayable raw dict
+data/raw/YYYY/MM/DD/
 ```
 
 ## Next Session
 
-Continue Sprint 4 — Raw Data Layer.
+Begin:
 
-Likely remaining topics:
-
-* raw metadata and storage contract
-* whether metadata should be embedded or stored separately
-* stronger loading validation
-* safe or atomic file writing
-* deciding which raw files belong in Git
-* small sanitized replay fixture
-* final Sprint 4 review
-
-Do not begin transformation, Pandas, PostgreSQL or incremental loading yet.
-
+```text
+Sprint 5 — Transformation and Normalization
 ```
+
+First topics:
+
+* nested API JSON
+* source metadata versus observations
+* normalization
+* transformation contracts
+* choosing typed records versus DataFrames
+* numeric-string conversion
+* date conversion
+
+Do not begin PostgreSQL, incremental loading or warehouse modeling yet.
+
+Before starting Sprint 5:
+
+```text
+update PROJECT_STATE.md
+commit and push Sprint 4
 ```
+````
