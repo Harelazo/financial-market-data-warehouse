@@ -29,6 +29,7 @@ The project should demonstrate:
 * raw data preservation
 * replayability
 * transformation and normalization
+* explicit data validation
 * PostgreSQL
 * incremental loading
 * upserts and deduplication
@@ -52,12 +53,14 @@ Sprint 1 — Feasibility
 Sprint 2 — Repository Setup and Configuration
 Sprint 3 — API Client
 Sprint 4 — Raw Data Layer
+Sprint 5 — Transformation and Normalization
+Sprint 6 — Validation
 ```
 
 Next sprint:
 
 ```text
-Sprint 5 — Transformation and Normalization
+Sprint 7 — PostgreSQL Fundamentals and Docker Database
 ```
 
 The current working flow is:
@@ -68,16 +71,18 @@ Twelve Data API
 → immutable raw JSON
 → metadata sidecar
 → replayable Python dict
+→ typed normalized records
+→ structured validation issues
 ```
 
-Sprint 4 deliverable was achieved:
+Current deliverable:
 
 ```text
-Successful API responses can be preserved, identified and replayed safely
-without another Twelve Data request.
+Successful API responses can be preserved, replayed, transformed into typed
+market-price records and validated explicitly before database loading.
 ```
 
-This matches the original project plan for the Raw Data Layer. :contentReference[oaicite:0]{index=0}
+PostgreSQL, staging tables, incremental loading, upserts and warehouse modeling have not started.
 
 ---
 
@@ -310,109 +315,39 @@ store_raw_metadata(
 ) -> Path
 ```
 
----
-
-# Raw Storage Contract
-
-A successful API response is preserved before any transformation:
-
-```text
-validated raw dict
-→ safe filename
-→ date-partitioned path
-→ immutable raw JSON
-→ metadata sidecar
-```
-
-Raw files are stored under:
+Raw responses are stored under:
 
 ```text
 data/raw/YYYY/MM/DD/
 ```
 
-Example:
+Each storage event creates:
 
 ```text
-data/raw/2026/07/20/
-├── AAPL_1day_20260720T155923241381Z.json
-└── AAPL_1day_20260720T155923241381Z.metadata.json
+<symbol>_<interval>_<timestamp>.json
+<symbol>_<interval>_<timestamp>.metadata.json
 ```
 
-The raw filename contains:
+The same timezone-aware UTC timestamp is reused for:
 
-```text
-symbol
-interval
-UTC timestamp
-microseconds
-Z suffix
-```
-
----
-
-# One Storage Event, One Timestamp
-
-`store_raw_response()` captures one timezone-aware UTC timestamp:
-
-```python
-captured_at = datetime.now(timezone.utc)
-```
-
-The same timestamp is reused for:
-
-* year, month and day partitioning
+* directory partitioning
 * raw filename
 * metadata timestamp
-* relationship between the raw file and its sidecar
+* relationship between raw data and its sidecar
 
-No second timestamp is generated during the same storage event.
-
----
-
-# Filename Safety
-
-External values are validated before being used in filenames.
-
-Allowed characters:
+Raw and metadata files use atomic writing:
 
 ```text
-letters
-numbers
-_
--
-.
+temporary .tmp file
+→ complete JSON serialization
+→ replace final path
 ```
 
-Invalid values raise:
-
-```python
-ValueError
-```
-
-Unsafe examples include:
-
-```text
-../
-/
-AAPL/backup
-```
-
-Values are validated deliberately and are not silently sanitized.
-
----
-
-# Raw Metadata Sidecar
+Existing final files are not silently overwritten.
 
 The provider response remains unchanged.
 
-Pipeline audit metadata is stored in a separate sidecar file:
-
-```text
-<raw filename>.json
-<raw filename>.metadata.json
-```
-
-Metadata fields:
+Pipeline metadata is stored separately:
 
 ```text
 source
@@ -423,199 +358,454 @@ captured_at
 raw_file_path
 ```
 
-Example:
-
-```json
-{
-  "source": "twelve_data",
-  "endpoint": "time_series",
-  "symbol": "AAPL",
-  "interval": "1day",
-  "captured_at": "2026-07-20T15:59:23.241381+00:00",
-  "raw_file_path": "data/raw/2026/07/20/AAPL_1day_20260720T155923241381Z.json"
-}
-```
-
-Metadata does not contain:
-
-```text
-API key
-secret-bearing request URL
-headers
-account information
-```
-
----
-
-# Atomic File Writing
-
-Raw and metadata files are not written directly to their final path.
-
-Current flow:
-
-```text
-build temporary .tmp path
-→ serialize complete JSON
-→ replace final path
-```
-
-If serialization or writing fails:
-
-```text
-temporary file is deleted
-original exception is raised again
-```
-
-Existing final files are not silently overwritten.
-
-The current implementation protects against incomplete final files during normal single-process execution.
-
-Parallel-write race conditions are not handled yet and are outside the current scope.
-
----
-
-# Loading and Replay Contract
-
-Implemented:
-
-```text
-raw JSON file
-→ json.load()
-→ Python dict
-```
-
 `load_raw_response()` verifies that the top-level JSON value is a dictionary.
 
-If the file contains valid JSON but not a JSON object:
+Real raw histories are ignored by Git.
 
-```python
-ValueError(
-    "raw response file must contain a JSON object"
-)
-```
-
-It does not yet validate:
-
-```text
-meta
-values
-status
-individual market observations
-OHLC relationships
-numeric values
-dates
-```
-
-Those responsibilities belong to later transformation and validation stages.
-
----
-
-# Replay Verification
-
-Verified end-to-end:
-
-```text
-API request
-→ validated raw dict
-→ raw JSON file
-→ load from disk
-→ compare with original dict
-```
-
-Result:
-
-```text
-Replay matches original: True
-```
-
-This allows future processing without consuming another API request.
-
----
-
-# Sanitized Replay Fixture
-
-Created:
+Committed fixture:
 
 ```text
 tests/fixtures/twelve_data_aapl_daily_sample.json
 ```
 
-The fixture includes:
+The fixture supports deterministic replay without internet access or API credits.
 
-* realistic Twelve Data metadata
-* `status: ok`
-* three daily observations
-* original string-based numeric values
-* no secrets
-* no request URL
-* no account information
+---
 
-Verified fixture replay:
+## Sprint 5 — Transformation and Normalization
+
+Created:
 
 ```text
-AAPL
-ok
-3
+src/transform.py
 ```
 
-Purpose:
+Implemented typed normalized record:
+
+```python
+@dataclass
+class MarketPriceRecord:
+    source_name: str
+    symbol: str
+    interval: str
+    currency: str
+    exchange: str
+    price_date: date
+    open_price: Decimal
+    high_price: Decimal
+    low_price: Decimal
+    close_price: Decimal
+    volume: int
+    captured_at: datetime
+    raw_file_path: str
+```
+
+The transformation output uses typed Python records rather than Pandas DataFrames.
+
+Reason:
+
+* clearer pipeline contract
+* explicit field types
+* simpler unit testing
+* no unnecessary Pandas dependency in core parsing
+* suitable input for validation and later PostgreSQL loading
+
+Implemented conversion functions:
+
+```python
+parse_price_date(
+    value: str,
+) -> date
+```
+
+```python
+parse_price(
+    value: str,
+) -> Decimal
+```
+
+```python
+parse_volume(
+    value: str,
+) -> int
+```
+
+```python
+parse_captured_at(
+    value: str,
+) -> datetime
+```
+
+Implemented observation transformation:
+
+```python
+transform_observation(
+    observation: dict,
+    source_name: str,
+    symbol: str,
+    interval: str,
+    currency: str,
+    exchange: str,
+    captured_at: datetime,
+    raw_file_path: str,
+) -> MarketPriceRecord
+```
+
+Implemented full-response transformation:
+
+```python
+transform_time_series_response(
+    data: dict,
+    ingestion_metadata: dict,
+) -> list[MarketPriceRecord]
+```
+
+Transformation behavior:
 
 ```text
-development
-future transformation tests
-future validation tests
-replay without internet
-replay without API credits
-deterministic examples
+provider metadata
++ raw observation
++ pipeline ingestion metadata
+→ one typed normalized market-price record
+```
+
+Provider metadata supplies:
+
+```text
+symbol
+interval
+currency
+exchange
+```
+
+Observation fields supply:
+
+```text
+datetime
+open
+high
+low
+close
+volume
+```
+
+Pipeline metadata supplies:
+
+```text
+source
+captured_at
+raw_file_path
+```
+
+Conversion contract:
+
+```text
+date string       → datetime.date
+price strings     → Decimal
+volume string     → int
+captured_at string → timezone-aware datetime
+```
+
+`captured_at` is parsed once per response and reused for every record.
+
+Every normalized record preserves lineage to its source raw file.
+
+Verified:
+
+```text
+live API response → 30 MarketPriceRecord objects
+sanitized fixture → 3 MarketPriceRecord objects
+```
+
+Fixture transformation works without internet access or API credits.
+
+---
+
+## Sprint 6 — Validation
+
+Created:
+
+```text
+src/validate.py
+```
+
+Implemented validation issue contract:
+
+```python
+@dataclass
+class MarketDataValidationIssue:
+    symbol: str
+    price_date: date
+    field_name: str
+    issue: str
+```
+
+Validation reports structured issues.
+
+It does not:
+
+* silently delete invalid records
+* silently replace invalid values
+* automatically correct provider data
+* return only a generic boolean
+
+Implemented record-level checks:
+
+```python
+check_negative_prices(
+    record: MarketPriceRecord,
+) -> list[MarketDataValidationIssue]
+```
+
+Checks:
+
+```text
+open_price >= 0
+high_price >= 0
+low_price >= 0
+close_price >= 0
+```
+
+Implemented:
+
+```python
+check_negative_volume(
+    record: MarketPriceRecord,
+) -> list[MarketDataValidationIssue]
+```
+
+Checks:
+
+```text
+volume >= 0
+```
+
+Implemented:
+
+```python
+check_ohlc_relationships(
+    record: MarketPriceRecord,
+) -> list[MarketDataValidationIssue]
+```
+
+Checks:
+
+```text
+high_price >= low_price
+high_price >= open_price
+high_price >= close_price
+low_price <= open_price
+low_price <= close_price
+```
+
+Possible issue codes:
+
+```text
+high_below_low
+high_below_open
+high_below_close
+low_above_open
+low_above_close
+```
+
+Implemented deterministic future-date validation:
+
+```python
+check_future_date(
+    record: MarketPriceRecord,
+    current_date: date,
+) -> list[MarketDataValidationIssue]
+```
+
+The current date is passed explicitly rather than read inside the validation function.
+
+This keeps the function deterministic and easier to test.
+
+Implemented record coordinator:
+
+```python
+validate_market_price_record(
+    record: MarketPriceRecord,
+    current_date: date,
+) -> list[MarketDataValidationIssue]
+```
+
+It combines:
+
+```text
+negative price issues
+negative volume issues
+OHLC relationship issues
+future-date issues
+```
+
+Implemented collection-level duplicate detection:
+
+```python
+check_duplicate_records(
+    records: list[MarketPriceRecord],
+) -> list[MarketDataValidationIssue]
+```
+
+Temporary business key:
+
+```python
+(symbol, price_date)
+```
+
+Duplicate detection uses:
+
+```python
+set[tuple[str, date]]
+```
+
+The first occurrence is accepted.
+
+Every later occurrence creates:
+
+```text
+issue="duplicate_record"
+field_name="symbol,price_date"
+```
+
+Implemented collection coordinator:
+
+```python
+validate_market_price_records(
+    records: list[MarketPriceRecord],
+    current_date: date,
+) -> list[MarketDataValidationIssue]
+```
+
+It:
+
+1. validates every record individually
+2. checks the full collection for duplicate keys
+3. returns one combined issue list
+
+Manual verification:
+
+```text
+valid live records → 0 validation issues
+```
+
+An intentionally broken record produced six explicit issues, including:
+
+```text
+negative_price
+negative_volume
+high_below_low
+high_below_close
+low_above_open
+future_date
+```
+
+An intentional duplicate produced:
+
+```text
+duplicate_record
+```
+
+Validation is connected to `main.py`.
+
+---
+
+# Current Transformation Contract
+
+Input:
+
+```python
+data: dict
+ingestion_metadata: dict
+```
+
+Output:
+
+```python
+list[MarketPriceRecord]
+```
+
+Expected input structure:
+
+```python
+{
+    "meta": {
+        "symbol": str,
+        "interval": str,
+        "currency": str,
+        "exchange": str,
+        ...
+    },
+    "values": [
+        {
+            "datetime": str,
+            "open": str,
+            "high": str,
+            "low": str,
+            "close": str,
+            "volume": str,
+        },
+        ...
+    ],
+    "status": "ok",
+}
+```
+
+Expected ingestion metadata:
+
+```python
+{
+    "source": str,
+    "captured_at": str,
+    "raw_file_path": str,
+    ...
+}
+```
+
+The transformation layer assumes required fields exist.
+
+Missing fields, malformed numeric strings and invalid date strings currently raise their original Python exceptions.
+
+Detailed structural rejection strategy has not been implemented yet.
+
+---
+
+# Current Validation Contract
+
+Input:
+
+```python
+records: list[MarketPriceRecord]
+current_date: date
+```
+
+Output:
+
+```python
+list[MarketDataValidationIssue]
+```
+
+An empty list means:
+
+```text
+no implemented validation rule was violated
+```
+
+It does not prove that every possible financial-data rule has been checked.
+
+Current implemented rules:
+
+```text
+non-negative OHLC prices
+non-negative volume
+valid OHLC range relationships
+no future price dates
+no duplicate symbol + price_date rows
 ```
 
 ---
 
-# Git Data Policy
-
-Real generated raw data is local and ignored by Git.
-
-Current `.gitignore` behavior includes:
-
-```gitignore
-data/raw/*
-!data/raw/.gitkeep
-*.tmp
-```
-
-Added:
-
-```text
-data/raw/.gitkeep
-```
-
-`.gitkeep` is an empty conventional placeholder that allows Git to preserve the directory structure even though Git does not track empty directories.
-
-Previously tracked raw files were removed from the Git index without deleting the local copies.
-
-Committed data should include:
-
-```text
-source code
-documentation
-small sanitized fixtures
-configuration examples
-```
-
-Do not commit:
-
-```text
-real growing raw histories
-API keys
-.env
-temporary files
-database volumes
-secret-bearing URLs
-```
-
----
-
-# Current Architecture
+# Current Pipeline
 
 ```text
 src/main.py
@@ -627,23 +817,63 @@ src/api_client.py
 validated raw dict
     ↓
 src/raw_storage.py
-    ├── filename-component validation
+    ├── safe filenames
     ├── one UTC capture timestamp
-    ├── timestamped raw filename
-    ├── date-partitioned path
-    ├── atomic JSON writing
+    ├── date-partitioned paths
+    ├── atomic raw writing
     ├── immutable source preservation
     ├── metadata sidecar
-    └── replay loading contract
+    └── replay loading
     ↓
-data/raw/YYYY/MM/DD/*.json
+raw response dict + ingestion metadata dict
+    ↓
+src/transform.py
+    ├── provider metadata extraction
+    ├── observation normalization
+    ├── date conversion
+    ├── Decimal price conversion
+    ├── integer volume conversion
+    ├── ingestion timestamp conversion
+    └── lineage preservation
+    ↓
+list[MarketPriceRecord]
+    ↓
+src/validate.py
+    ├── negative-price checks
+    ├── negative-volume check
+    ├── OHLC relationship checks
+    ├── future-date check
+    ├── duplicate business-key check
+    └── structured validation report
 ```
 
-A small replay fixture is stored separately:
+---
+
+# Current `main.py` Responsibilities
+
+`main.py` currently coordinates:
 
 ```text
-tests/fixtures/twelve_data_aapl_daily_sample.json
+request market data
+→ print basic response summary
+→ save raw response and metadata
+→ replay raw response
+→ load metadata sidecar
+→ transform raw data
+→ validate normalized records
+→ print transformation and validation summaries
 ```
+
+It should not own:
+
+* API request implementation
+* secret loading
+* filename construction
+* JSON writing
+* metadata structure
+* field conversion rules
+* validation business rules
+* database logic
 
 ---
 
@@ -665,7 +895,9 @@ financial_market_data_warehouse/
 │   ├── api_client.py
 │   ├── config.py
 │   ├── main.py
-│   └── raw_storage.py
+│   ├── raw_storage.py
+│   ├── transform.py
+│   └── validate.py
 │
 ├── tests/
 │   └── fixtures/
@@ -698,6 +930,10 @@ Must not:
 * perform requests
 * save files
 * transform data
+* validate market records
+* connect to PostgreSQL
+
+---
 
 ## `api_client.py`
 
@@ -715,11 +951,13 @@ Owns:
 Must not:
 
 * save raw files
-* create DataFrames
+* create normalized records
 * convert numeric values
-* transform observations
+* validate OHLC relationships
 * connect to PostgreSQL
 * contain warehouse logic
+
+---
 
 ## `raw_storage.py`
 
@@ -733,8 +971,8 @@ Owns:
 * atomic file writing
 * immutable raw preservation
 * audit metadata sidecars
-* loading raw responses for replay
-* basic top-level JSON-object validation
+* loading JSON objects for replay
+* basic top-level dictionary validation
 
 Must not:
 
@@ -743,28 +981,75 @@ Must not:
 * convert numeric values
 * convert dates
 * validate OHLC relationships
-* create DataFrames
+* create normalized records
 * connect to PostgreSQL
 * calculate analytics
 
+---
+
+## `transform.py`
+
+Owns:
+
+* transformation output contract
+* provider metadata extraction
+* observation extraction
+* numeric-string conversion
+* date conversion
+* ingestion timestamp conversion
+* creation of typed normalized records
+* preservation of provider and pipeline context
+* preservation of raw-file lineage
+
+Must not:
+
+* call Twelve Data
+* read environment variables
+* write raw files
+* decide whether financial values are valid
+* silently repair source data
+* connect to PostgreSQL
+* calculate warehouse analytics
+
+---
+
+## `validate.py`
+
+Owns:
+
+* validation issue contract
+* record-level financial-data checks
+* collection-level duplicate detection
+* structured issue aggregation
+* deterministic validation behavior
+
+Must not:
+
+* transform strings into typed values
+* modify normalized records
+* silently delete invalid records
+* call the API
+* read or write raw files
+* connect to PostgreSQL
+* decide database transaction behavior
+
+---
+
 ## `main.py`
 
-Currently coordinates:
+Owns orchestration only.
+
+Current flow:
 
 ```text
 request
-→ save raw response and metadata
-→ load raw response
-→ replay verification
+→ raw preservation
+→ replay
+→ transformation
+→ validation
 ```
 
-It should not own:
-
-* filename construction
-* JSON writing
-* metadata structure
-* transformation logic
-* database logic
+Must not own stage-specific implementation details.
 
 ---
 
@@ -777,46 +1062,105 @@ It should not own:
 * Validate external values before using them in filesystem paths.
 * Do not silently overwrite existing raw source files.
 * Do not commit growing real raw datasets.
+* Keep sanitized fixtures free of secrets and account information.
+
+---
+
+# Data Integrity Principles
+
+* Preserve raw provider responses before transformation.
+* Never silently modify raw source data.
+* Use typed normalized records between transformation and validation.
+* Use `Decimal` for prices rather than `float`.
+* Keep transformation separate from validation.
+* Report invalid data explicitly.
+* Preserve lineage back to the raw source file.
+* Treat `(symbol, price_date)` as the current provisional daily-price business key.
+* Database constraints will later provide additional integrity protection.
+* Pandas duplicate removal will not be the main deduplication strategy.
+
+---
+
+# Verified Behavior
+
+Live API flow:
+
+```text
+request successful
+→ 30 observations returned
+→ raw file saved
+→ metadata sidecar saved
+→ replay matches original
+→ 30 normalized records created
+→ 0 validation issues
+```
+
+Fixture flow:
+
+```text
+sanitized raw fixture
+→ replay without internet
+→ 3 normalized typed records
+```
+
+Broken-record verification:
+
+```text
+invalid values
+→ multiple structured validation issues
+```
+
+Duplicate verification:
+
+```text
+same symbol and date repeated
+→ duplicate_record issue
+```
 
 ---
 
 # Next Sprint
 
-## Sprint 5 — Transformation and Normalization
+## Sprint 7 — PostgreSQL Fundamentals and Docker Database
 
 Goal:
 
 ```text
-raw Twelve Data response
-→ clean normalized market-data representation
+Run a local PostgreSQL database reproducibly and connect to it safely.
 ```
 
 Topics to learn:
 
-* nested JSON
-* source metadata versus observations
-* normalization
-* transformation contracts
-* typed records versus DataFrames
-* numeric-string conversion
-* date conversion
-* preserving source context
-* separation between transformation and validation
+* PostgreSQL versus SQLite
+* embedded database versus database server
+* database client and server
+* connection parameters
+* host
+* port
+* database name
+* username and password
+* PostgreSQL data types
+* Docker image
+* Docker container
+* port mapping
+* persistent volume
+* Docker Compose
+* database health checks
 
 Planned implementation areas:
 
 ```text
-parse provider metadata
-extract values observations
-convert numeric strings
-convert date strings
-attach symbol and source context
-produce a clear normalized result
+Docker Compose PostgreSQL service
+database environment configuration
+PostgreSQL client dependency
+connection module
+connection health check
+basic schema initialization
 ```
 
-The exact transformation output contract must be taught and decided before implementation.
+The exact database configuration and connection contract must be taught before implementation.
 
-Do not automatically choose Pandas before comparing it with typed Python records.
+Do not begin staging-table design until PostgreSQL fundamentals and the local database environment work correctly.
 
 ---
 
@@ -824,27 +1168,58 @@ Do not automatically choose Pandas before comparing it with typed Python records
 
 Do not assume these exist:
 
-* `transform.py`
-* normalized price records
-* DataFrames
-* numeric conversion
-* date conversion
-* financial-domain validation
-* rejection structures
 * PostgreSQL
+* PostgreSQL client dependency
+* Dockerfile
+* `docker-compose.yml`
+* database connection module
+* database schemas
 * staging tables
+* initial database loading
+* database constraints
+* database transactions
 * incremental extraction
-* upserts
-* deduplication
-* warehouse tables
-* pipeline run tracking
 * pipeline state
+* run-history tables
+* watermarks
+* upserts
+* database-level deduplication
+* idempotent loading
+* warehouse dimensions
+* warehouse fact tables
+* analytical SQL
 * logging
 * retries
 * automated tests
-* Docker
 * scheduling
 * reports
+* portfolio diagrams
+
+---
+
+# Near-Term Sprint Order
+
+```text
+Sprint 7
+PostgreSQL Fundamentals and Docker Database
+
+Sprint 8
+Staging Schema and Initial Load
+
+Sprint 9
+Pipeline Run History and State
+
+Sprint 10
+Incremental Extraction
+
+Sprint 11
+Upserts, Deduplication and Idempotency
+
+Sprint 12
+Warehouse Modeling
+```
+
+Do not skip directly to incremental loading or warehouse modeling.
 
 ---
 
@@ -870,7 +1245,32 @@ Hebrew
 
 Code, identifiers, commands and technical syntax remain in English.
 
+Keep explanations complete but move at a good pace.
+
+Do not split every trivial line into a separate task when several closely related concepts can be taught together.
+
 Do not provide complete project files unless explicitly requested.
 
-Prioritize learning, architecture and engineering reasoning over quickly producing many functions.
+Prioritize learning, architecture and engineering reasoning over quickly adding tools.
+
+---
+
+# Next Session Start
+
+Before beginning Sprint 7:
+
+```text
+commit and push Sprints 5–6
+```
+
+Then start with:
+
+```text
+PostgreSQL versus SQLite
+database server versus embedded database
+Docker image versus container
+port mapping and persistent volumes
+```
+
+Do not create staging tables, incremental logic or warehouse models during the initial PostgreSQL setup.
 ````
