@@ -1,4 +1,5 @@
-````markdown
+ 
+
 # PROJECT_STATE.md
 
 # Project Name
@@ -16,7 +17,9 @@ Twelve Data API
 → Raw JSON Storage
 → Transformation and Validation
 → PostgreSQL Staging
-→ Incremental Upserts
+→ Pipeline Run and State Tracking
+→ Incremental Extraction
+→ Upserts and Deduplication
 → Analytical Warehouse
 → SQL Analytics
 → Reports and Portfolio Outputs
@@ -31,6 +34,8 @@ The project should demonstrate:
 * transformation and normalization
 * explicit data validation
 * PostgreSQL
+* database constraints
+* transactional loading
 * incremental loading
 * upserts and deduplication
 * idempotent execution
@@ -55,34 +60,59 @@ Sprint 3 — API Client
 Sprint 4 — Raw Data Layer
 Sprint 5 — Transformation and Normalization
 Sprint 6 — Validation
+Sprint 7 — PostgreSQL Fundamentals and Docker Database
+Sprint 8 — Staging Schema and Initial Load
 ```
 
-Next sprint:
+Next:
 
 ```text
-Sprint 7 — PostgreSQL Fundamentals and Docker Database
+Sprint 9 — Pipeline Run History and State
 ```
 
 The current working flow is:
 
 ```text
 Twelve Data API
-→ validated raw dict
+→ validated raw dictionary
 → immutable raw JSON
 → metadata sidecar
-→ replayable Python dict
-→ typed normalized records
+→ replayable Python dictionary
+→ typed MarketPriceRecord objects
 → structured validation issues
+→ PostgreSQL health check
+→ schema and table initialization
+→ initial-load existence check
+→ transactional batch insert
+→ market_data.daily_prices
 ```
 
 Current deliverable:
 
 ```text
-Successful API responses can be preserved, replayed, transformed into typed
-market-price records and validated explicitly before database loading.
+Successful market-data responses can be preserved, replayed, normalized,
+validated and loaded into PostgreSQL staging.
+
+PostgreSQL 18 runs reproducibly through Docker Compose.
+
+The staging table protects required fields and business-key uniqueness.
+
+Repeated pipeline execution currently skips the initial load when staging
+already contains data.
 ```
 
-PostgreSQL, staging tables, incremental loading, upserts and warehouse modeling have not started.
+Not started:
+
+```text
+pipeline run history
+pipeline state
+watermarks
+incremental API extraction
+overlap windows
+upserts
+warehouse modeling
+analytical SQL
+```
 
 ---
 
@@ -102,10 +132,10 @@ API credits per day: 800
 Verified:
 
 * `/time_series` is available
-* `1day` interval works
+* the `1day` interval works
 * historical daily OHLCV data is available
 * stocks and ETFs are supported
-* selected initial assets are available
+* the selected initial assets are available
 * real provider error behavior was observed
 
 Approved initial assets:
@@ -159,13 +189,6 @@ Configuration behavior:
 * never prints or commits the API key
 * keeps `.env` outside Git
 
-Current dependencies include:
-
-```text
-python-dotenv
-requests
-```
-
 ---
 
 ## Sprint 3 — API Client
@@ -192,7 +215,7 @@ The API client:
 3. builds controlled query parameters
 4. sends a Twelve Data request
 5. uses a timeout
-6. checks HTTP status
+6. checks the HTTP status
 7. decodes JSON
 8. detects provider errors
 9. validates the outer response structure
@@ -212,17 +235,7 @@ TwelveDataHTTPError
 status_code: int
 ```
 
-The original Requests HTTP exception is suppressed with:
-
-```python
-from None
-```
-
-Reason:
-
-```text
-The original exception may contain the complete secret-bearing request URL.
-```
+Secret-bearing request URLs are not exposed through chained HTTP exceptions.
 
 Current successful response contract:
 
@@ -234,7 +247,7 @@ Current successful response contract:
 }
 ```
 
-The API client does not transform dates, prices, volume, ordering or individual observations.
+The API client does not transform individual observations.
 
 ---
 
@@ -249,70 +262,15 @@ src/raw_storage.py
 Implemented:
 
 ```python
-save_raw_response(
-    data: dict,
-    file_path: Path,
-) -> Path
-```
-
-```python
-validate_filename_component(
-    value: str,
-) -> str
-```
-
-```python
-build_raw_filename(
-    symbol: str,
-    interval: str,
-    captured_at: datetime,
-) -> str
-```
-
-```python
-build_raw_file_path(
-    symbol: str,
-    interval: str,
-    captured_at: datetime,
-) -> Path
-```
-
-```python
-store_raw_response(
-    data: dict,
-    symbol: str,
-    interval: str,
-) -> Path
-```
-
-```python
-load_raw_response(
-    file_path: Path,
-) -> dict
-```
-
-```python
-build_raw_metadata(
-    symbol: str,
-    interval: str,
-    captured_at: datetime,
-    raw_file_path: Path,
-) -> dict
-```
-
-```python
-build_raw_metadata_path(
-    raw_file_path: Path,
-) -> Path
-```
-
-```python
-store_raw_metadata(
-    symbol: str,
-    interval: str,
-    captured_at: datetime,
-    raw_file_path: Path,
-) -> Path
+save_raw_response()
+validate_filename_component()
+build_raw_filename()
+build_raw_file_path()
+store_raw_response()
+load_raw_response()
+build_raw_metadata()
+build_raw_metadata_path()
+store_raw_metadata()
 ```
 
 Raw responses are stored under:
@@ -328,14 +286,9 @@ Each storage event creates:
 <symbol>_<interval>_<timestamp>.metadata.json
 ```
 
-The same timezone-aware UTC timestamp is reused for:
+Raw and metadata files use one shared timezone-aware UTC timestamp.
 
-* directory partitioning
-* raw filename
-* metadata timestamp
-* relationship between raw data and its sidecar
-
-Raw and metadata files use atomic writing:
+Atomic writing behavior:
 
 ```text
 temporary .tmp file
@@ -345,9 +298,7 @@ temporary .tmp file
 
 Existing final files are not silently overwritten.
 
-The provider response remains unchanged.
-
-Pipeline metadata is stored separately:
+Pipeline metadata:
 
 ```text
 source
@@ -358,17 +309,13 @@ captured_at
 raw_file_path
 ```
 
-`load_raw_response()` verifies that the top-level JSON value is a dictionary.
-
-Real raw histories are ignored by Git.
-
 Committed fixture:
 
 ```text
 tests/fixtures/twelve_data_aapl_daily_sample.json
 ```
 
-The fixture supports deterministic replay without internet access or API credits.
+The fixture supports deterministic replay without consuming API credits.
 
 ---
 
@@ -380,7 +327,7 @@ Created:
 src/transform.py
 ```
 
-Implemented typed normalized record:
+Typed record contract:
 
 ```python
 @dataclass
@@ -400,64 +347,15 @@ class MarketPriceRecord:
     raw_file_path: str
 ```
 
-The transformation output uses typed Python records rather than Pandas DataFrames.
-
-Reason:
-
-* clearer pipeline contract
-* explicit field types
-* simpler unit testing
-* no unnecessary Pandas dependency in core parsing
-* suitable input for validation and later PostgreSQL loading
-
-Implemented conversion functions:
+Transformation functions:
 
 ```python
-parse_price_date(
-    value: str,
-) -> date
-```
-
-```python
-parse_price(
-    value: str,
-) -> Decimal
-```
-
-```python
-parse_volume(
-    value: str,
-) -> int
-```
-
-```python
-parse_captured_at(
-    value: str,
-) -> datetime
-```
-
-Implemented observation transformation:
-
-```python
-transform_observation(
-    observation: dict,
-    source_name: str,
-    symbol: str,
-    interval: str,
-    currency: str,
-    exchange: str,
-    captured_at: datetime,
-    raw_file_path: str,
-) -> MarketPriceRecord
-```
-
-Implemented full-response transformation:
-
-```python
-transform_time_series_response(
-    data: dict,
-    ingestion_metadata: dict,
-) -> list[MarketPriceRecord]
+parse_price_date()
+parse_price()
+parse_volume()
+parse_captured_at()
+transform_observation()
+transform_time_series_response()
 ```
 
 Transformation behavior:
@@ -465,59 +363,27 @@ Transformation behavior:
 ```text
 provider metadata
 + raw observation
-+ pipeline ingestion metadata
-→ one typed normalized market-price record
-```
-
-Provider metadata supplies:
-
-```text
-symbol
-interval
-currency
-exchange
-```
-
-Observation fields supply:
-
-```text
-datetime
-open
-high
-low
-close
-volume
-```
-
-Pipeline metadata supplies:
-
-```text
-source
-captured_at
-raw_file_path
++ ingestion metadata
+→ one typed normalized record
 ```
 
 Conversion contract:
 
 ```text
-date string       → datetime.date
-price strings     → Decimal
-volume string     → int
+date string        → datetime.date
+price strings      → Decimal
+volume string      → int
 captured_at string → timezone-aware datetime
 ```
 
-`captured_at` is parsed once per response and reused for every record.
-
-Every normalized record preserves lineage to its source raw file.
+Every record preserves lineage to its source raw file.
 
 Verified:
 
 ```text
-live API response → 30 MarketPriceRecord objects
-sanitized fixture → 3 MarketPriceRecord objects
+live response → 30 MarketPriceRecord objects
+fixture       → 3 MarketPriceRecord objects
 ```
-
-Fixture transformation works without internet access or API credits.
 
 ---
 
@@ -529,7 +395,7 @@ Created:
 src/validate.py
 ```
 
-Implemented validation issue contract:
+Validation issue contract:
 
 ```python
 @dataclass
@@ -540,173 +406,685 @@ class MarketDataValidationIssue:
     issue: str
 ```
 
-Validation reports structured issues.
-
-It does not:
-
-* silently delete invalid records
-* silently replace invalid values
-* automatically correct provider data
-* return only a generic boolean
-
-Implemented record-level checks:
-
-```python
-check_negative_prices(
-    record: MarketPriceRecord,
-) -> list[MarketDataValidationIssue]
-```
-
-Checks:
+Record-level checks:
 
 ```text
-open_price >= 0
-high_price >= 0
-low_price >= 0
-close_price >= 0
+negative prices
+negative volume
+high below low
+high below open
+high below close
+low above open
+low above close
+future price date
+```
+
+Collection-level check:
+
+```text
+duplicate symbol + price_date
 ```
 
 Implemented:
 
 ```python
-check_negative_volume(
-    record: MarketPriceRecord,
-) -> list[MarketDataValidationIssue]
+check_negative_prices()
+check_negative_volume()
+check_ohlc_relationships()
+check_future_date()
+check_duplicate_records()
+validate_market_price_record()
+validate_market_price_records()
 ```
 
-Checks:
-
-```text
-volume >= 0
-```
-
-Implemented:
-
-```python
-check_ohlc_relationships(
-    record: MarketPriceRecord,
-) -> list[MarketDataValidationIssue]
-```
-
-Checks:
-
-```text
-high_price >= low_price
-high_price >= open_price
-high_price >= close_price
-low_price <= open_price
-low_price <= close_price
-```
-
-Possible issue codes:
-
-```text
-high_below_low
-high_below_open
-high_below_close
-low_above_open
-low_above_close
-```
-
-Implemented deterministic future-date validation:
-
-```python
-check_future_date(
-    record: MarketPriceRecord,
-    current_date: date,
-) -> list[MarketDataValidationIssue]
-```
-
-The current date is passed explicitly rather than read inside the validation function.
-
-This keeps the function deterministic and easier to test.
-
-Implemented record coordinator:
-
-```python
-validate_market_price_record(
-    record: MarketPriceRecord,
-    current_date: date,
-) -> list[MarketDataValidationIssue]
-```
-
-It combines:
-
-```text
-negative price issues
-negative volume issues
-OHLC relationship issues
-future-date issues
-```
-
-Implemented collection-level duplicate detection:
-
-```python
-check_duplicate_records(
-    records: list[MarketPriceRecord],
-) -> list[MarketDataValidationIssue]
-```
-
-Temporary business key:
+Current validation duplicate key:
 
 ```python
 (symbol, price_date)
 ```
 
-Duplicate detection uses:
+Validation:
 
-```python
-set[tuple[str, date]]
-```
+* returns structured issues
+* does not silently modify records
+* does not silently delete invalid records
+* receives the current date explicitly
+* separates record-level and collection-level rules
 
-The first occurrence is accepted.
-
-Every later occurrence creates:
+Verified:
 
 ```text
-issue="duplicate_record"
-field_name="symbol,price_date"
+valid live records       → 0 issues
+intentionally broken row → 6 issues
+intentional duplicate    → duplicate_record
 ```
 
-Implemented collection coordinator:
+---
+
+## Sprint 7 — PostgreSQL Fundamentals and Docker Database
+
+Status:
+
+```text
+Completed
+```
+
+Goal achieved:
+
+```text
+Run a local PostgreSQL database reproducibly and connect to it safely.
+```
+
+### Concepts Learned
+
+```text
+PostgreSQL versus SQLite
+embedded database versus database server
+client-server architecture
+database server versus logical database
+database clients
+connection parameters
+Docker image
+Docker container
+Docker service
+port mapping
+named volumes
+Docker Compose
+environment-variable interpolation
+container readiness
+health checks
+PostgreSQL data types
+Psycopg driver
+connection lifecycle
+cursor lifecycle
+query execution
+fetchone()
+PostgreSQL schemas
+basic DDL
+transactional schema initialization
+```
+
+### Docker Environment
+
+Installed and verified:
+
+```text
+Docker Desktop
+Docker Engine 29.6.2
+Docker Compose v5.3.1
+```
+
+Architecture:
+
+```text
+Apple Silicon
+aarch64
+```
+
+Verified Docker through:
+
+```text
+hello-world image
+temporary hello-world container
+Compose service lifecycle
+```
+
+### PostgreSQL Compose Service
+
+Created:
+
+```text
+compose.yaml
+```
+
+Current service:
+
+```yaml
+services:
+  database:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "${POSTGRES_PORT}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
+```
+
+PostgreSQL 18 volume mount:
+
+```text
+/var/lib/postgresql
+```
+
+Current resources:
+
+```text
+service: database
+image: postgres:18
+container port: 5432
+host port: 5432
+named volume: postgres_data
+health check: pg_isready
+```
+
+Verified:
+
+```text
+container → running
+health    → healthy
+port      → localhost:5432
+volume    → persistent
+```
+
+Named volume:
+
+```text
+financial_market_data_warehouse_postgres_data
+```
+
+Do not run:
+
+```bash
+docker compose down -v
+```
+
+unless intentionally deleting the local PostgreSQL data.
+
+### PostgreSQL Configuration
+
+Required local variables:
+
+```text
+POSTGRES_USER
+POSTGRES_PASSWORD
+POSTGRES_DB
+POSTGRES_HOST
+POSTGRES_PORT
+```
+
+Current non-secret values:
+
+```text
+POSTGRES_HOST=localhost
+POSTGRES_PORT=5432
+POSTGRES_DB=financial_market_db
+POSTGRES_USER=harry
+```
+
+The password remains local and must not be committed or printed.
+
+### PostgreSQL Settings Contract
+
+Added to `src/config.py`:
 
 ```python
-validate_market_price_records(
+@dataclass(frozen=True)
+class PostgresSettings:
+    host: str
+    port: int
+    dbname: str
+    user: str
+    password: str
+```
+
+Implemented:
+
+```python
+get_postgres_settings() -> PostgresSettings
+```
+
+Behavior:
+
+```text
+read required variables
+→ detect missing values
+→ convert POSTGRES_PORT to int
+→ return immutable settings object
+```
+
+Configuration failures raise:
+
+```python
+RuntimeError
+```
+
+### Database Connection
+
+Created:
+
+```text
+src/database.py
+```
+
+Implemented:
+
+```python
+create_connection() -> psycopg.Connection
+```
+
+Connection flow:
+
+```text
+get_postgres_settings()
+→ psycopg.connect(...)
+→ PostgreSQL connection
+```
+
+Implemented a real health query:
+
+```python
+check_database_connection() -> bool
+```
+
+Health-check flow:
+
+```text
+open connection
+→ create cursor
+→ execute SELECT 1
+→ fetch one row
+→ verify returned value equals 1
+→ close cursor
+→ commit/close connection
+```
+
+The function now proves that PostgreSQL can execute and return SQL results, not only that a network connection opened.
+
+### Basic Schema Initialization
+
+Implemented:
+
+```python
+initialize_database() -> None
+```
+
+Created:
+
+```text
+market_data
+```
+
+using:
+
+```sql
+CREATE SCHEMA IF NOT EXISTS market_data;
+```
+
+Verified through `psql`:
+
+```sql
+SELECT schema_name
+FROM information_schema.schemata
+WHERE schema_name = 'market_data';
+```
+
+Initialization is safely repeatable.
+
+---
+
+## Sprint 8 — Staging Schema and Initial Load
+
+Status:
+
+```text
+Completed
+```
+
+Goal achieved:
+
+```text
+Store validated historical daily market data in PostgreSQL staging.
+```
+
+### Concepts Learned
+
+```text
+staging data layer
+table grain
+business key
+surrogate key
+primary key
+composite unique constraint
+NOT NULL constraints
+parameterized SQL
+DML versus DDL
+executemany()
+batch loading
+transaction ownership
+atomic rollback
+SELECT EXISTS
+database type adaptation
+initial-load guard
+```
+
+### Staging Namespace
+
+Current PostgreSQL namespace:
+
+```text
+market_data
+```
+
+Current staging table:
+
+```text
+market_data.daily_prices
+```
+
+Dedicated `staging`, `warehouse`, `operations` and `analytics` schemas have not yet been introduced.
+
+### Table Grain
+
+One row represents:
+
+```text
+one market-price observation
+per data source
+per symbol
+per interval
+per price date
+```
+
+Database business key:
+
+```text
+source_name
++ symbol
++ interval
++ price_date
+```
+
+`captured_at` is ingestion metadata and is not part of business identity.
+
+Two extractions of the same source observation may have different capture times but still represent the same market observation.
+
+### Table Definition
+
+Implemented:
+
+```python
+create_market_prices_table(
+    cursor: psycopg.Cursor,
+) -> None
+```
+
+The table contains:
+
+```text
+price_id      BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY
+source_name   TEXT NOT NULL
+symbol        TEXT NOT NULL
+interval      TEXT NOT NULL
+currency      TEXT NOT NULL
+exchange      TEXT NOT NULL
+price_date    DATE NOT NULL
+open_price    NUMERIC NOT NULL
+high_price    NUMERIC NOT NULL
+low_price     NUMERIC NOT NULL
+close_price   NUMERIC NOT NULL
+volume        BIGINT NOT NULL
+captured_at   TIMESTAMPTZ NOT NULL
+raw_file_path TEXT NOT NULL
+```
+
+Business-key constraint:
+
+```sql
+CONSTRAINT uq_daily_prices_business_key UNIQUE (
+    source_name,
+    symbol,
+    interval,
+    price_date
+)
+```
+
+The table uses both:
+
+```text
+price_id
+→ generated technical row identity
+
+source_name + symbol + interval + price_date
+→ real business uniqueness
+```
+
+### Transactional Initialization
+
+`initialize_database()` owns one connection and one cursor.
+
+Initialization order:
+
+```text
+open transaction
+→ create market_data schema
+→ create daily_prices table
+→ successful exit
+→ commit
+```
+
+If table creation fails, the initialization transaction rolls back.
+
+### Batch Loading
+
+Implemented:
+
+```python
+load_market_price_records(
     records: list[MarketPriceRecord],
-    current_date: date,
-) -> list[MarketDataValidationIssue]
+) -> None
 ```
 
-It:
-
-1. validates every record individually
-2. checks the full collection for duplicate keys
-3. returns one combined issue list
-
-Manual verification:
+Behavior:
 
 ```text
-valid live records → 0 validation issues
+empty records list
+→ return without opening a connection
+
+non-empty records list
+→ build parameter tuples
+→ open one connection
+→ open one cursor
+→ cursor.executemany()
+→ commit once
 ```
 
-An intentionally broken record produced six explicit issues, including:
+The insert excludes:
 
 ```text
-negative_price
-negative_volume
-high_below_low
-high_below_close
-low_above_open
-future_date
+price_id
 ```
 
-An intentional duplicate produced:
+because PostgreSQL generates it automatically.
+
+The insert uses Psycopg `%s` parameters rather than string interpolation.
+
+Python values remain typed:
 
 ```text
-duplicate_record
+str
+date
+Decimal
+int
+timezone-aware datetime
 ```
 
-Validation is connected to `main.py`.
+Psycopg adapts them to PostgreSQL types.
+
+### Initial Load
+
+Verified:
+
+```text
+30 validated AAPL records
+→ 30 rows in market_data.daily_prices
+```
+
+Verified generated IDs after a clean development load:
+
+```text
+minimum price_id → 1
+maximum price_id → 30
+```
+
+### Duplicate Protection
+
+The same historical batch was deliberately loaded again.
+
+PostgreSQL raised:
+
+```text
+psycopg.errors.UniqueViolation
+```
+
+The violated constraint was:
+
+```text
+uq_daily_prices_business_key
+```
+
+Example conflicting key:
+
+```text
+(twelve_data, AAPL, 1day, 2026-07-22)
+```
+
+After the failed batch:
+
+```text
+row count remained 30
+```
+
+This proves:
+
+```text
+database-level uniqueness works
+one failed row aborts the batch
+the complete transaction rolls back
+partial inserts are not committed
+```
+
+Current duplicate protection exists at two levels:
+
+```text
+Python validation
+→ detects duplicates inside the current record collection
+
+PostgreSQL unique constraint
+→ detects conflicts with already stored records
+```
+
+### Database Read Verification
+
+A temporary read function was used to fetch the latest stored row.
+
+Verified Psycopg read-back mappings:
+
+```text
+PostgreSQL DATE        → Python date
+PostgreSQL NUMERIC     → Python Decimal
+PostgreSQL BIGINT      → Python int
+PostgreSQL TIMESTAMPTZ → timezone-aware datetime
+```
+
+The temporary read helper can be removed because analytical reads will later receive a deliberate architecture.
+
+### Initial-Load Guard
+
+Implemented:
+
+```python
+market_prices_exist() -> bool
+```
+
+SQL:
+
+```sql
+SELECT EXISTS (
+    SELECT 1
+    FROM market_data.daily_prices
+);
+```
+
+Behavior:
+
+```text
+(False,) → False
+(True,)  → True
+None     → False
+```
+
+Current pipeline rule:
+
+```text
+validation issues found
+→ skip database load
+
+no validation issues
++ staging table empty
+→ perform initial historical load
+
+no validation issues
++ staging table contains rows
+→ skip initial historical load
+```
+
+This avoids duplicate errors during repeated development runs.
+
+Important limitation:
+
+```text
+This is only an initial-load guard.
+It is not incremental extraction.
+It is not an upsert.
+It does not compare stored dates with provider dates.
+```
+
+---
+
+# Current Configuration Contract
+
+## Twelve Data
+
+```python
+get_twelve_data_api_key() -> str
+```
+
+Reads:
+
+```text
+TWELVE_DATA_API_KEY
+```
+
+## PostgreSQL
+
+```python
+get_postgres_settings() -> PostgresSettings
+```
+
+Reads:
+
+```text
+POSTGRES_HOST
+POSTGRES_PORT
+POSTGRES_DB
+POSTGRES_USER
+POSTGRES_PASSWORD
+```
+
+No connection value is hard-coded into database logic.
 
 ---
 
@@ -725,48 +1103,9 @@ Output:
 list[MarketPriceRecord]
 ```
 
-Expected input structure:
+The transformation layer assumes the required provider fields exist.
 
-```python
-{
-    "meta": {
-        "symbol": str,
-        "interval": str,
-        "currency": str,
-        "exchange": str,
-        ...
-    },
-    "values": [
-        {
-            "datetime": str,
-            "open": str,
-            "high": str,
-            "low": str,
-            "close": str,
-            "volume": str,
-        },
-        ...
-    ],
-    "status": "ok",
-}
-```
-
-Expected ingestion metadata:
-
-```python
-{
-    "source": str,
-    "captured_at": str,
-    "raw_file_path": str,
-    ...
-}
-```
-
-The transformation layer assumes required fields exist.
-
-Missing fields, malformed numeric strings and invalid date strings currently raise their original Python exceptions.
-
-Detailed structural rejection strategy has not been implemented yet.
+Malformed dates, numeric values or missing keys currently raise their original Python exceptions.
 
 ---
 
@@ -788,20 +1127,94 @@ list[MarketDataValidationIssue]
 An empty list means:
 
 ```text
-no implemented validation rule was violated
+none of the currently implemented validation rules were violated
 ```
 
-It does not prove that every possible financial-data rule has been checked.
+It does not prove that every possible market-data rule was checked.
 
-Current implemented rules:
+Current validation duplicate key:
 
 ```text
-non-negative OHLC prices
-non-negative volume
-valid OHLC range relationships
-no future price dates
-no duplicate symbol + price_date rows
+symbol + price_date
 ```
+
+Current PostgreSQL uniqueness key is stronger:
+
+```text
+source_name + symbol + interval + price_date
+```
+
+This difference may be reviewed later if validation becomes provider- or interval-aware.
+
+---
+
+# Current Database Contract
+
+Configuration:
+
+```python
+PostgresSettings
+```
+
+Connection:
+
+```python
+create_connection() -> psycopg.Connection
+```
+
+SQL health check:
+
+```python
+check_database_connection() -> bool
+```
+
+Initialization:
+
+```python
+initialize_database() -> None
+```
+
+Table DDL:
+
+```python
+create_market_prices_table(
+    cursor: psycopg.Cursor,
+) -> None
+```
+
+Batch load:
+
+```python
+load_market_price_records(
+    records: list[MarketPriceRecord],
+) -> None
+```
+
+Initial-load existence check:
+
+```python
+market_prices_exist() -> bool
+```
+
+Current connection path:
+
+```text
+src/main.py
+→ src/database.py
+→ src/config.py
+→ Psycopg
+→ localhost:5432
+→ Docker port mapping
+→ PostgreSQL 18
+→ financial_market_db
+→ market_data.daily_prices
+```
+
+No general query-execution abstraction exists.
+
+No upsert helper exists.
+
+No pipeline-run or pipeline-state tables exist.
 
 ---
 
@@ -814,37 +1227,50 @@ src/api_client.py
     ├── src/config.py
     └── Twelve Data API
     ↓
-validated raw dict
+validated raw dictionary
     ↓
 src/raw_storage.py
     ├── safe filenames
-    ├── one UTC capture timestamp
+    ├── UTC capture timestamp
     ├── date-partitioned paths
     ├── atomic raw writing
     ├── immutable source preservation
     ├── metadata sidecar
     └── replay loading
     ↓
-raw response dict + ingestion metadata dict
+raw response + ingestion metadata
     ↓
 src/transform.py
-    ├── provider metadata extraction
+    ├── metadata extraction
     ├── observation normalization
     ├── date conversion
-    ├── Decimal price conversion
-    ├── integer volume conversion
-    ├── ingestion timestamp conversion
+    ├── Decimal conversion
+    ├── volume conversion
     └── lineage preservation
     ↓
 list[MarketPriceRecord]
     ↓
 src/validate.py
-    ├── negative-price checks
-    ├── negative-volume check
+    ├── negative-value checks
     ├── OHLC relationship checks
     ├── future-date check
-    ├── duplicate business-key check
-    └── structured validation report
+    ├── duplicate-key check
+    └── structured issues
+    ↓
+list[MarketDataValidationIssue]
+    ↓
+src/database.py
+    ├── load PostgresSettings
+    ├── open PostgreSQL connection
+    ├── execute SELECT 1 health query
+    ├── initialize schema
+    ├── initialize staging table
+    ├── check whether staging contains rows
+    └── batch insert validated records
+    ↓
+PostgreSQL 18 through Docker Compose
+    ↓
+market_data.daily_prices
 ```
 
 ---
@@ -855,25 +1281,49 @@ src/validate.py
 
 ```text
 request market data
-→ print basic response summary
+→ print response summary
 → save raw response and metadata
 → replay raw response
 → load metadata sidecar
-→ transform raw data
-→ validate normalized records
-→ print transformation and validation summaries
+→ transform observations
+→ validate records
+→ print validation summary
+→ check PostgreSQL availability
+→ initialize schema and table
+→ skip load when validation fails
+→ check whether initial data already exists
+→ perform or skip initial staging load
 ```
 
-It should not own:
+Current repeated-run behavior:
 
-* API request implementation
+```text
+market_data.daily_prices contains rows
+→ initial load skipped
+→ no UniqueViolation
+```
+
+Current limitation:
+
+```text
+main.py still performs a real Twelve Data API request on every run
+and consumes API credits even when the staging load is skipped.
+```
+
+This will be addressed through pipeline state and incremental extraction in later sprints.
+
+`main.py` should not own:
+
+* API implementation
 * secret loading
 * filename construction
-* JSON writing
-* metadata structure
-* field conversion rules
+* JSON serialization
+* field-conversion rules
 * validation business rules
-* database logic
+* PostgreSQL connection details
+* SQL statements
+* table definitions
+* warehouse logic
 
 ---
 
@@ -894,6 +1344,7 @@ financial_market_data_warehouse/
 │   ├── __init__.py
 │   ├── api_client.py
 │   ├── config.py
+│   ├── database.py
 │   ├── main.py
 │   ├── raw_storage.py
 │   ├── transform.py
@@ -906,13 +1357,14 @@ financial_market_data_warehouse/
 ├── .env
 ├── .env.example
 ├── .gitignore
+├── compose.yaml
 ├── requirements.txt
 └── .venv/
 ```
 
 Do not assume additional modules exist.
 
-Files should be created only when their responsibility becomes necessary.
+Files should be added only when their responsibility becomes necessary.
 
 ---
 
@@ -923,15 +1375,19 @@ Files should be created only when their responsibility becomes necessary.
 Owns:
 
 * environment loading
-* required API-key validation
+* required configuration validation
+* Twelve Data API key
+* PostgreSQL connection settings
+* conversion of PostgreSQL port to `int`
 
 Must not:
 
-* perform requests
-* save files
-* transform data
-* validate market records
-* connect to PostgreSQL
+* perform API requests
+* open database connections
+* execute SQL
+* save raw files
+* transform records
+* validate financial data
 
 ---
 
@@ -940,22 +1396,19 @@ Must not:
 Owns:
 
 * provider endpoint
-* query parameters
-* network requests
+* request parameters
 * timeout
 * HTTP handling
 * JSON decoding
 * provider error detection
-* basic outer response validation
+* outer response validation
 
 Must not:
 
 * save raw files
-* create normalized records
-* convert numeric values
-* validate OHLC relationships
+* transform observations
 * connect to PostgreSQL
-* contain warehouse logic
+* contain database SQL
 
 ---
 
@@ -964,26 +1417,18 @@ Must not:
 Owns:
 
 * safe raw filenames
-* raw directory paths
-* timestamped storage events
-* directory creation
-* JSON serialization
+* date-partitioned paths
+* raw serialization
 * atomic file writing
-* immutable raw preservation
-* audit metadata sidecars
-* loading JSON objects for replay
-* basic top-level dictionary validation
+* metadata sidecars
+* replay loading
 
 Must not:
 
-* call Twelve Data
-* load secrets
-* convert numeric values
-* convert dates
-* validate OHLC relationships
-* create normalized records
+* call the API
+* transform records
+* validate market values
 * connect to PostgreSQL
-* calculate analytics
 
 ---
 
@@ -991,25 +1436,19 @@ Must not:
 
 Owns:
 
-* transformation output contract
+* typed normalized record contract
 * provider metadata extraction
-* observation extraction
-* numeric-string conversion
-* date conversion
-* ingestion timestamp conversion
-* creation of typed normalized records
-* preservation of provider and pipeline context
-* preservation of raw-file lineage
+* observation conversion
+* date and numeric parsing
+* lineage preservation
 
 Must not:
 
-* call Twelve Data
-* read environment variables
+* call the API
 * write raw files
-* decide whether financial values are valid
-* silently repair source data
+* decide financial validity
 * connect to PostgreSQL
-* calculate warehouse analytics
+* create SQL schemas or tables
 
 ---
 
@@ -1018,20 +1457,46 @@ Must not:
 Owns:
 
 * validation issue contract
-* record-level financial-data checks
+* record-level validation
 * collection-level duplicate detection
-* structured issue aggregation
-* deterministic validation behavior
+* issue aggregation
 
 Must not:
 
-* transform strings into typed values
+* transform source strings
 * modify normalized records
-* silently delete invalid records
-* call the API
-* read or write raw files
 * connect to PostgreSQL
-* decide database transaction behavior
+* decide transaction behavior
+
+---
+
+## `database.py`
+
+Currently owns:
+
+* opening PostgreSQL connections through Psycopg
+* using validated PostgreSQL settings
+* executing the SQL health query
+* cursor and connection lifecycle
+* schema initialization
+* staging-table initialization
+* staging-table constraints
+* parameterized staging inserts
+* transactional batch loading
+* staging-row existence checks
+
+Must not currently own:
+
+* environment-variable loading
+* API logic
+* raw-file storage
+* transformation
+* validation
+* incremental API extraction
+* warehouse modeling
+* analytical reporting
+
+Its responsibility will continue to expand gradually as operational tables and state logic become necessary.
 
 ---
 
@@ -1039,51 +1504,55 @@ Must not:
 
 Owns orchestration only.
 
-Current flow:
-
-```text
-request
-→ raw preservation
-→ replay
-→ transformation
-→ validation
-```
-
-Must not own stage-specific implementation details.
+It should call stage-specific functions without containing their implementation details.
 
 ---
 
 # Security Rules
 
-* Never expose or log the API key.
-* Never preserve secret-bearing request URLs in tracebacks.
+* Never expose or log the Twelve Data API key.
+* Never expose or log the PostgreSQL password.
 * Keep `.env` ignored by Git.
-* Do not place secrets inside raw or metadata files.
-* Validate external values before using them in filesystem paths.
-* Do not silently overwrite existing raw source files.
-* Do not commit growing real raw datasets.
-* Keep sanitized fixtures free of secrets and account information.
+* Keep secrets out of `compose.yaml`.
+* Do not paste complete `docker compose config` output publicly because it resolves environment values.
+* Never preserve secret-bearing request URLs in tracebacks.
+* Do not put secrets in raw files or metadata.
+* Do not commit PostgreSQL data volumes.
+* Validate external values before using them in paths.
+* Do not silently overwrite raw source files.
+* Keep sanitized fixtures free of secrets.
+* Do not interpolate untrusted values directly into SQL.
+* Use parameterized SQL for data values.
 
 ---
 
 # Data Integrity Principles
 
 * Preserve raw provider responses before transformation.
-* Never silently modify raw source data.
-* Use typed normalized records between transformation and validation.
-* Use `Decimal` for prices rather than `float`.
+* Never silently modify source data.
+* Use typed records between transformation and validation.
+* Use `Decimal` for financial prices.
 * Keep transformation separate from validation.
 * Report invalid data explicitly.
-* Preserve lineage back to the raw source file.
-* Treat `(symbol, price_date)` as the current provisional daily-price business key.
-* Database constraints will later provide additional integrity protection.
-* Pandas duplicate removal will not be the main deduplication strategy.
+* Preserve raw-file lineage.
+* Treat `(symbol, price_date)` as the current validation duplicate key.
+* Treat `(source_name, symbol, interval, price_date)` as the staging business key.
+* Keep `captured_at` as lineage metadata, not business identity.
+* Protect required database fields with `NOT NULL`.
+* Use a generated surrogate primary key for technical row identity.
+* Use a composite unique constraint for business integrity.
+* Use transactions to prevent partial batch loads.
+* Do not rely only on Python validation for database integrity.
+* Do not rely only on Pandas duplicate removal.
+* Keep PostgreSQL data in a persistent named volume.
+* Do not delete the database volume unintentionally.
+* Do not silently ignore duplicate conflicts before upsert behavior is intentionally designed.
 
 ---
 
 # Verified Behavior
 
-Live API flow:
+## API and Raw Flow
 
 ```text
 request successful
@@ -1091,76 +1560,208 @@ request successful
 → raw file saved
 → metadata sidecar saved
 → replay matches original
-→ 30 normalized records created
+```
+
+## Transformation and Validation
+
+```text
+30 normalized records
 → 0 validation issues
 ```
 
-Fixture flow:
+Fixture:
 
 ```text
 sanitized raw fixture
 → replay without internet
-→ 3 normalized typed records
+→ 3 typed records
 ```
 
-Broken-record verification:
+## PostgreSQL Environment
 
 ```text
-invalid values
-→ multiple structured validation issues
+Docker Compose starts PostgreSQL 18
+→ persistent volume mounted
+→ port 5432 published
+→ health check becomes healthy
+→ psql connects successfully
+→ database name verified
+→ user verified
+→ Python connects through Psycopg
+→ SELECT 1 returns 1
 ```
 
-Duplicate verification:
+## Schema and Table
 
 ```text
-same symbol and date repeated
-→ duplicate_record issue
+market_data schema exists
+→ daily_prices table exists
+→ primary key exists
+→ NOT NULL constraints exist
+→ business-key unique constraint exists
+```
+
+## Initial Load
+
+```text
+30 validated MarketPriceRecord objects
+→ executemany()
+→ one PostgreSQL transaction
+→ 30 staging rows
+```
+
+## Duplicate and Rollback Test
+
+```text
+same business keys loaded again
+→ UniqueViolation
+→ transaction rolled back
+→ row count remained 30
+```
+
+## Repeated Pipeline Run
+
+```text
+staging table contains rows
+→ market_prices_exist() returns True
+→ initial load skipped
+→ pipeline does not attempt duplicate insert
 ```
 
 ---
 
-# Next Sprint
+# Sprint 9 — Pipeline Run History and State
 
-## Sprint 7 — PostgreSQL Fundamentals and Docker Database
-
-Goal:
+## Status
 
 ```text
-Run a local PostgreSQL database reproducibly and connect to it safely.
+Not started
 ```
 
-Topics to learn:
+## Goal
 
-* PostgreSQL versus SQLite
-* embedded database versus database server
-* database client and server
-* connection parameters
-* host
-* port
-* database name
-* username and password
-* PostgreSQL data types
-* Docker image
-* Docker container
-* port mapping
-* persistent volume
-* Docker Compose
-* database health checks
+The pipeline should record every execution and know the latest successfully processed market date for each source, symbol and interval.
 
-Planned implementation areas:
+## Planned Concepts
 
 ```text
-Docker Compose PostgreSQL service
-database environment configuration
-PostgreSQL client dependency
-connection module
-connection health check
-basic schema initialization
+pipeline control tables
+pipeline run
+pipeline state
+run ID
+watermark
+success semantics
+failure semantics
+started_at and finished_at
+operational metadata
+state advancement
 ```
 
-The exact database configuration and connection contract must be taught before implementation.
+## Planned Operational Tables
 
-Do not begin staging-table design until PostgreSQL fundamentals and the local database environment work correctly.
+### `pipeline_run`
+
+Provisional grain:
+
+```text
+one row per pipeline execution
+```
+
+Possible fields:
+
+```text
+run_id
+started_at
+finished_at
+status
+run_type
+requested_assets
+rows_extracted
+rows_inserted
+rows_updated
+rows_rejected
+error_message
+```
+
+Possible statuses:
+
+```text
+running
+success
+failed
+partial
+```
+
+The final design must be taught before implementation.
+
+### `pipeline_state`
+
+Provisional grain:
+
+```text
+one row per data source, symbol and interval
+```
+
+Possible fields:
+
+```text
+source_name
+symbol
+interval
+last_successful_date
+last_successful_run_id
+updated_at
+```
+
+Purpose:
+
+```text
+support future incremental extraction
+```
+
+The database should become the main source of pipeline state.
+
+Do not rely only on a local file to track the latest processed date.
+
+## Required Design Questions
+
+Before writing DDL, decide:
+
+```text
+What exactly counts as one pipeline run?
+When is a run considered successful?
+Should validation issues produce failed, partial or successful status?
+When may pipeline_state advance?
+What should happen when raw storage succeeds but database loading fails?
+Should state be tracked per asset and interval?
+Which operations must share one database transaction?
+```
+
+## Sprint 9 Boundary
+
+Sprint 9 may implement:
+
+```text
+pipeline_run table
+pipeline_state table
+start-run recording
+success recording
+failure recording
+last successful date storage
+state update after successful processing
+```
+
+Do not implement yet:
+
+```text
+incremental API date-range calculation
+overlap windows
+ON CONFLICT staging upserts
+provider correction handling
+warehouse dimensions
+fact tables
+analytical SQL
+```
 
 ---
 
@@ -1168,29 +1769,26 @@ Do not begin staging-table design until PostgreSQL fundamentals and the local da
 
 Do not assume these exist:
 
-* PostgreSQL
-* PostgreSQL client dependency
-* Dockerfile
-* `docker-compose.yml`
-* database connection module
-* database schemas
-* staging tables
-* initial database loading
-* database constraints
-* database transactions
-* incremental extraction
-* pipeline state
-* run-history tables
+* pipeline-run table
+* pipeline-state table
+* generated run IDs in application flow
+* run status updates
+* failure recording
+* row-count run metrics
 * watermarks
-* upserts
-* database-level deduplication
+* last-successful-date lookup
+* incremental API extraction
+* overlap-window policy
+* staging upserts
+* corrected-record updates
 * idempotent loading
+* warehouse schemas
 * warehouse dimensions
-* warehouse fact tables
+* fact tables
 * analytical SQL
-* logging
+* PostgreSQL integration tests
+* structured logging
 * retries
-* automated tests
 * scheduling
 * reports
 * portfolio diagrams
@@ -1200,12 +1798,6 @@ Do not assume these exist:
 # Near-Term Sprint Order
 
 ```text
-Sprint 7
-PostgreSQL Fundamentals and Docker Database
-
-Sprint 8
-Staging Schema and Initial Load
-
 Sprint 9
 Pipeline Run History and State
 
@@ -1217,9 +1809,15 @@ Upserts, Deduplication and Idempotency
 
 Sprint 12
 Warehouse Modeling
+
+Sprint 13
+Warehouse Loading
+
+Sprint 14
+Analytical SQL
 ```
 
-Do not skip directly to incremental loading or warehouse modeling.
+Do not skip directly to incremental extraction, upserts or warehouse modeling.
 
 ---
 
@@ -1232,7 +1830,7 @@ For every new concept:
 3. Explain where it fits in the architecture.
 4. Teach the exact syntax.
 5. Show a small unrelated example.
-6. Explain common mistakes.
+6. Explain important mistakes.
 7. Give one focused task.
 8. Let the user implement it.
 9. Review only important issues.
@@ -1240,37 +1838,70 @@ For every new concept:
 Default language:
 
 ```text
-Hebrew
+English
 ```
 
-Code, identifiers, commands and technical syntax remain in English.
+Code, commands, SQL and identifiers remain in English.
 
-Keep explanations complete but move at a good pace.
+Keep explanations concise but complete.
 
-Do not split every trivial line into a separate task when several closely related concepts can be taught together.
+Move at a good pace.
 
-Do not provide complete project files unless explicitly requested.
+Do not provide full project files unless explicitly requested.
 
-Prioritize learning, architecture and engineering reasoning over quickly adding tools.
+Do not introduce concepts before their sprint unless needed to explain an architectural boundary.
 
 ---
 
 # Next Session Start
 
-Before beginning Sprint 7:
+Begin:
 
 ```text
-commit and push Sprints 5–6
+Sprint 9 — Pipeline Run History and State
 ```
 
-Then start with:
+Current starting point:
 
 ```text
-PostgreSQL versus SQLite
-database server versus embedded database
-Docker image versus container
-port mapping and persistent volumes
+Sprints 1–8 are complete.
+
+PostgreSQL 18 runs through Docker Compose.
+
+market_data.daily_prices contains 30 AAPL daily observations.
+
+Database initialization is repeatable.
+
+Batch loading is transactional.
+
+The unique business-key constraint prevents duplicate observations.
+
+Repeated runs currently skip the initial load when staging contains data.
 ```
 
-Do not create staging tables, incremental logic or warehouse models during the initial PostgreSQL setup.
-````
+First topic:
+
+```text
+What a pipeline run represents
+→ why operational run history is needed
+→ define the grain and lifecycle of pipeline_run
+```
+
+Then:
+
+```text
+running / success / failed statuses
+→ run timestamps and metrics
+→ basic pipeline_run DDL
+```
+
+After that:
+
+```text
+pipeline_state
+→ watermarks
+→ last successful date per source, symbol and interval
+→ safe state advancement
+```
+
+Do not begin incremental API extraction until Sprint 9 state semantics are complete.
