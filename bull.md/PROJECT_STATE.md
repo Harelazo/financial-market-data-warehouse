@@ -1,60 +1,45 @@
- 
+PROJECT_STATE.md
 
-# PROJECT_STATE.md
-
-# Project Name
+Project Name
 
 Financial Market Data Warehouse
 
----
+Project Purpose
 
-# Project Goal
-
-Build a production-style Data Engineering pipeline:
-
-```text
-Twelve Data API
-→ Raw JSON Storage
-→ Transformation and Validation
-→ PostgreSQL Staging
-→ Pipeline Run and State Tracking
-→ Incremental Extraction
-→ Upserts and Deduplication
-→ Analytical Warehouse
-→ SQL Analytics
-→ Reports and Portfolio Outputs
-```
+Build a production-style Data Engineering pipeline that retrieves real financial-market data from an external API, preserves the original responses, transforms and validates them, loads them into PostgreSQL, tracks operational progress, and later builds an analytical warehouse.
 
 The project should demonstrate:
 
-* external API ingestion
-* secrets management
-* raw data preservation
-* replayability
-* transformation and normalization
-* explicit data validation
-* PostgreSQL
-* database constraints
-* transactional loading
-* incremental loading
-* upserts and deduplication
-* idempotent execution
-* pipeline run and state tracking
-* data warehouse modeling
-* analytical SQL
-* automated testing
-* Docker
-* scheduled execution
-* professional documentation
+External API ingestion
+→ Raw data preservation
+→ Replayability
+→ Typed transformation
+→ Explicit validation
+→ PostgreSQL staging
+→ Pipeline run history
+→ Pipeline state tracking
+→ Incremental extraction
+→ Upserts and deduplication
+→ Idempotent execution
+→ Warehouse modeling
+→ Analytical SQL
+→ Automated testing
+→ Docker
+→ Scheduling
+→ Professional documentation
 
----
+The project should teach transferable Data Engineering concepts rather than repeat the Project 2 pattern of:
 
-# Current Status
+CSV
+→ Pandas
+→ SQLite
+→ reports
+
+Current Status
 
 Completed:
 
-```text
-Sprint 1 — Feasibility
+Sprint 1 — Feasibility, API Fundamentals, and Project Definition
 Sprint 2 — Repository Setup and Configuration
 Sprint 3 — API Client
 Sprint 4 — Raw Data Layer
@@ -62,85 +47,160 @@ Sprint 5 — Transformation and Normalization
 Sprint 6 — Validation
 Sprint 7 — PostgreSQL Fundamentals and Docker Database
 Sprint 8 — Staging Schema and Initial Load
-```
-
-Next:
-
-```text
 Sprint 9 — Pipeline Run History and State
-```
 
-The current working flow is:
+Current:
 
-```text
-Twelve Data API
-→ validated raw dictionary
-→ immutable raw JSON
-→ metadata sidecar
-→ replayable Python dictionary
-→ typed MarketPriceRecord objects
-→ structured validation issues
-→ PostgreSQL health check
-→ schema and table initialization
-→ initial-load existence check
-→ transactional batch insert
-→ market_data.daily_prices
-```
-
-Current deliverable:
-
-```text
-Successful market-data responses can be preserved, replayed, normalized,
-validated and loaded into PostgreSQL staging.
-
-PostgreSQL 18 runs reproducibly through Docker Compose.
-
-The staging table protects required fields and business-key uniqueness.
-
-Repeated pipeline execution currently skips the initial load when staging
-already contains data.
-```
+Sprint 10 — Incremental Extraction
 
 Not started:
 
-```text
-pipeline run history
-pipeline state
-watermarks
-incremental API extraction
+watermark-based API date planning
+incremental request ranges
 overlap windows
-upserts
+multi-asset incremental coordination
+PostgreSQL ON CONFLICT upserts
+correction handling
 warehouse modeling
 analytical SQL
-```
 
----
+Current High-Level Architecture
 
-# Completed Sprints
+Twelve Data API
+        ↓
+src/api_client.py
+        ↓
+validated raw dictionary
+        ↓
+src/raw_storage.py
+        ↓
+immutable raw JSON + metadata sidecar
+        ↓
+replayable Python dictionary
+        ↓
+src/transform.py
+        ↓
+list[MarketPriceRecord]
+        ↓
+src/validate.py
+        ↓
+list[MarketDataValidationIssue]
+        ↓
+src/database.py
+        ↓
+PostgreSQL 18 through Docker Compose
+        ↓
+market_data.daily_prices
+market_data.pipeline_run
+market_data.pipeline_state
 
-## Sprint 1 — Feasibility
+Future architecture:
 
-Twelve Data passed the feasibility gate.
+PostgreSQL staging
+→ incremental upsert logic
+→ warehouse dimensions and fact table
+→ analytical SQL
+→ reports and portfolio outputs
 
-Verified with the real account:
+Current Verified Pipeline Flow
 
-```text
-API credits per minute: 8
-API credits per day: 800
-```
+Bootstrap flow:
 
-Verified:
+define symbol and interval
+→ check PostgreSQL connection
+→ initialize schema and required tables
 
-* `/time_series` is available
-* the `1day` interval works
-* historical daily OHLCV data is available
-* stocks and ETFs are supported
-* the selected initial assets are available
-* real provider error behavior was observed
+Tracked pipeline flow:
+
+create pipeline_run row with status = running
+→ receive generated run_id
+→ request market data from Twelve Data
+→ record rows_extracted
+→ save immutable raw JSON
+→ save metadata sidecar
+→ replay saved raw response
+→ transform observations into typed records
+→ validate records
+→ record rows_rejected
+→ fail if validation issues exist
+→ load staging data or deliberately skip initial load
+→ query latest stored price_date from PostgreSQL
+→ insert or update pipeline_state
+→ mark pipeline_run success
+
+Failure flow:
+
+critical exception after run creation
+→ mark same pipeline_run failed
+→ preserve current counters
+→ store concise error message
+→ do not advance pipeline_state
+→ re-raise original exception
+
+Current Entry Point
+
+Run command:
+
+python -m src.main
+
+Current configured values:
+
+symbol = AAPL
+interval = 1day
+
+Current main.py responsibilities:
+
+define request scope
+perform database bootstrap
+start pipeline run
+coordinate API request
+coordinate raw storage
+coordinate replay
+coordinate transformation
+coordinate validation
+coordinate initial-load logic
+coordinate state update
+record final run status
+
+Current bootstrap design:
+
+check_database_connection()
+→ initialize_database()
+→ start_pipeline_run()
+
+This order is intentional.
+
+Reason:
+
+On a fresh PostgreSQL database,
+pipeline_run may not exist yet.
+
+Therefore initialization must happen before attempting
+to create the first tracked pipeline run.
+
+A bootstrap failure before run_id exists is not recorded in pipeline_run, because no run row was created successfully.
+
+Data Source
+
+Provider:
+
+Twelve Data
+
+Endpoint:
+
+/time_series
+
+Current interval:
+
+1day
+
+Verified account limits:
+
+8 API credits per minute
+800 API credits per day
 
 Approved initial assets:
 
-```text
 AAPL
 MSFT
 NVDA
@@ -150,118 +210,101 @@ META
 JPM
 SPY
 QQQ
-```
 
----
+The pipeline currently processes only:
 
-## Sprint 2 — Repository Setup and Configuration
+AAPL
 
-Project location:
+The business logic should not eventually depend on a hard-coded single symbol.
 
-```text
-~/Project/Pytrying/financial_market_data_warehouse
-```
+Configuration Contract
 
-Environment:
+Twelve Data
 
-```text
-.venv
-Python 3.14.6
-```
+Required environment variable:
 
-Run command:
+TWELVE_DATA_API_KEY
 
-```bash
-python -m src.main
-```
+Configuration function:
 
-Implemented:
-
-```python
 get_twelve_data_api_key() -> str
-```
 
-Configuration behavior:
+Behavior:
 
-* loads `.env`
-* reads `TWELVE_DATA_API_KEY`
-* raises a clear error when missing
-* never prints or commits the API key
-* keeps `.env` outside Git
+load local environment
+→ read required API key
+→ fail clearly when missing
+→ never print or commit the secret
 
----
+PostgreSQL
 
-## Sprint 3 — API Client
+Required environment variables:
 
-Created:
+POSTGRES_HOST
+POSTGRES_PORT
+POSTGRES_DB
+POSTGRES_USER
+POSTGRES_PASSWORD
 
-```text
-src/api_client.py
-```
+Current non-secret values:
 
-Implemented:
+POSTGRES_HOST=localhost
+POSTGRES_PORT=5432
+POSTGRES_DB=financial_market_db
+POSTGRES_USER=harry
 
-```python
-request_time_series(
-    symbol: str,
-    interval: str,
-) -> dict
-```
+Settings contract:
 
-The API client:
+@dataclass(frozen=True)
+class PostgresSettings:
+    host: str
+    port: int
+    dbname: str
+    user: str
+    password: str
 
-1. validates local inputs
-2. loads the API key
-3. builds controlled query parameters
-4. sends a Twelve Data request
-5. uses a timeout
-6. checks the HTTP status
-7. decodes JSON
-8. detects provider errors
-9. validates the outer response structure
-10. returns the unmodified successful provider dictionary
+Configuration function:
 
-Custom exceptions:
+get_postgres_settings() -> PostgresSettings
 
-```text
-TwelveDataAPIError
-TwelveDataConnectionError
-TwelveDataHTTPError
-```
+Docker and PostgreSQL
 
-`TwelveDataHTTPError` preserves:
+Current Docker service:
 
-```python
-status_code: int
-```
+service: database
+image: postgres:18
+container port: 5432
+host port: 5432
+named volume: postgres_data
+health check: pg_isready
 
-Secret-bearing request URLs are not exposed through chained HTTP exceptions.
+Current platform:
 
-Current successful response contract:
+Apple Silicon
+aarch64
 
-```python
-{
-    "meta": {...},
-    "values": [...],
-    "status": "ok",
-}
-```
+Important command:
 
-The API client does not transform individual observations.
+docker compose up -d
 
----
+Open PostgreSQL:
 
-## Sprint 4 — Raw Data Layer
+docker compose exec database psql -U harry -d financial_market_db
 
-Created:
+Important warning:
 
-```text
+docker compose down -v
+
+must not be used unless intentionally deleting the local PostgreSQL data volume.
+
+Raw Data Layer
+
+File:
+
 src/raw_storage.py
-```
 
 Implemented:
 
-```python
 save_raw_response()
 validate_filename_component()
 build_raw_filename()
@@ -271,65 +314,58 @@ load_raw_response()
 build_raw_metadata()
 build_raw_metadata_path()
 store_raw_metadata()
-```
 
-Raw responses are stored under:
+Raw storage path:
 
-```text
 data/raw/YYYY/MM/DD/
-```
 
-Each storage event creates:
+Each successful storage operation creates:
 
-```text
 <symbol>_<interval>_<timestamp>.json
 <symbol>_<interval>_<timestamp>.metadata.json
-```
 
-Raw and metadata files use one shared timezone-aware UTC timestamp.
+Current filename timestamp:
 
-Atomic writing behavior:
+timezone-aware UTC
 
-```text
-temporary .tmp file
+Atomic write behavior:
+
+create temporary .tmp file
 → complete JSON serialization
 → replace final path
-```
 
 Existing final files are not silently overwritten.
 
-Pipeline metadata:
+Metadata sidecar fields:
 
-```text
 source
 endpoint
 symbol
 interval
 captured_at
 raw_file_path
-```
+
+Raw storage exists for:
+
+auditability
+debugging
+replayability
+reprocessing without another API request
+protection against transformation bugs
+visibility into provider schema changes
 
 Committed fixture:
 
-```text
 tests/fixtures/twelve_data_aapl_daily_sample.json
-```
 
-The fixture supports deterministic replay without consuming API credits.
+Transformation Contract
 
----
+File:
 
-## Sprint 5 — Transformation and Normalization
-
-Created:
-
-```text
 src/transform.py
-```
 
-Typed record contract:
+Typed record:
 
-```python
 @dataclass
 class MarketPriceRecord:
     source_name: str
@@ -345,89 +381,61 @@ class MarketPriceRecord:
     volume: int
     captured_at: datetime
     raw_file_path: str
-```
 
-Transformation functions:
+Implemented:
 
-```python
 parse_price_date()
 parse_price()
 parse_volume()
 parse_captured_at()
 transform_observation()
 transform_time_series_response()
-```
 
-Transformation behavior:
+Transformation flow:
 
-```text
 provider metadata
 + raw observation
 + ingestion metadata
-→ one typed normalized record
-```
+→ one typed MarketPriceRecord
 
 Conversion contract:
 
-```text
 date string        → datetime.date
 price strings      → Decimal
 volume string      → int
 captured_at string → timezone-aware datetime
-```
 
-Every record preserves lineage to its source raw file.
+Every transformed record preserves lineage to its raw source file.
 
 Verified:
 
-```text
 live response → 30 MarketPriceRecord objects
 fixture       → 3 MarketPriceRecord objects
-```
 
----
+Current limitation:
 
-## Sprint 6 — Validation
+The transformation layer assumes required provider fields exist.
 
-Created:
+Missing keys, malformed dates, malformed numeric values,
+and similar problems currently raise their original Python exceptions.
 
-```text
+Validation Contract
+
+File:
+
 src/validate.py
-```
 
-Validation issue contract:
+Validation issue:
 
-```python
 @dataclass
 class MarketDataValidationIssue:
     symbol: str
     price_date: date
     field_name: str
     issue: str
-```
-
-Record-level checks:
-
-```text
-negative prices
-negative volume
-high below low
-high below open
-high below close
-low above open
-low above close
-future price date
-```
-
-Collection-level check:
-
-```text
-duplicate symbol + price_date
-```
 
 Implemented:
 
-```python
 check_negative_prices()
 check_negative_volume()
 check_ohlc_relationships()
@@ -435,395 +443,115 @@ check_future_date()
 check_duplicate_records()
 validate_market_price_record()
 validate_market_price_records()
-```
+
+Record-level checks:
+
+negative open price
+negative high price
+negative low price
+negative close price
+negative volume
+high below low
+high below open
+high below close
+low above open
+low above close
+future price date
+
+Collection-level check:
+
+duplicate symbol + price_date
 
 Current validation duplicate key:
 
-```python
-(symbol, price_date)
-```
+symbol + price_date
 
-Validation:
+Current PostgreSQL staging uniqueness key is stronger:
 
-* returns structured issues
-* does not silently modify records
-* does not silently delete invalid records
-* receives the current date explicitly
-* separates record-level and collection-level rules
+source_name + symbol + interval + price_date
+
+This difference may be reviewed later when the validation layer becomes provider- and interval-aware.
+
+Validation behavior:
+
+returns structured issues
+does not silently modify records
+does not silently remove invalid records
+receives current_date explicitly
+separates record-level and collection-level checks
 
 Verified:
 
-```text
 valid live records       → 0 issues
-intentionally broken row → 6 issues
+intentionally broken row → multiple structured issues
 intentional duplicate    → duplicate_record
-```
 
----
+Important limitation:
 
-## Sprint 7 — PostgreSQL Fundamentals and Docker Database
+rows_rejected currently counts validation issues,
+not unique rejected records.
 
-Status:
+One record may create several validation issues.
 
-```text
-Completed
-```
+PostgreSQL Connection Contract
 
-Goal achieved:
+File:
 
-```text
-Run a local PostgreSQL database reproducibly and connect to it safely.
-```
-
-### Concepts Learned
-
-```text
-PostgreSQL versus SQLite
-embedded database versus database server
-client-server architecture
-database server versus logical database
-database clients
-connection parameters
-Docker image
-Docker container
-Docker service
-port mapping
-named volumes
-Docker Compose
-environment-variable interpolation
-container readiness
-health checks
-PostgreSQL data types
-Psycopg driver
-connection lifecycle
-cursor lifecycle
-query execution
-fetchone()
-PostgreSQL schemas
-basic DDL
-transactional schema initialization
-```
-
-### Docker Environment
-
-Installed and verified:
-
-```text
-Docker Desktop
-Docker Engine 29.6.2
-Docker Compose v5.3.1
-```
-
-Architecture:
-
-```text
-Apple Silicon
-aarch64
-```
-
-Verified Docker through:
-
-```text
-hello-world image
-temporary hello-world container
-Compose service lifecycle
-```
-
-### PostgreSQL Compose Service
-
-Created:
-
-```text
-compose.yaml
-```
-
-Current service:
-
-```yaml
-services:
-  database:
-    image: postgres:18
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB}
-    ports:
-      - "${POSTGRES_PORT}:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}
-      interval: 5s
-      timeout: 5s
-      retries: 5
-
-volumes:
-  postgres_data:
-```
-
-PostgreSQL 18 volume mount:
-
-```text
-/var/lib/postgresql
-```
-
-Current resources:
-
-```text
-service: database
-image: postgres:18
-container port: 5432
-host port: 5432
-named volume: postgres_data
-health check: pg_isready
-```
-
-Verified:
-
-```text
-container → running
-health    → healthy
-port      → localhost:5432
-volume    → persistent
-```
-
-Named volume:
-
-```text
-financial_market_data_warehouse_postgres_data
-```
-
-Do not run:
-
-```bash
-docker compose down -v
-```
-
-unless intentionally deleting the local PostgreSQL data.
-
-### PostgreSQL Configuration
-
-Required local variables:
-
-```text
-POSTGRES_USER
-POSTGRES_PASSWORD
-POSTGRES_DB
-POSTGRES_HOST
-POSTGRES_PORT
-```
-
-Current non-secret values:
-
-```text
-POSTGRES_HOST=localhost
-POSTGRES_PORT=5432
-POSTGRES_DB=financial_market_db
-POSTGRES_USER=harry
-```
-
-The password remains local and must not be committed or printed.
-
-### PostgreSQL Settings Contract
-
-Added to `src/config.py`:
-
-```python
-@dataclass(frozen=True)
-class PostgresSettings:
-    host: str
-    port: int
-    dbname: str
-    user: str
-    password: str
-```
-
-Implemented:
-
-```python
-get_postgres_settings() -> PostgresSettings
-```
-
-Behavior:
-
-```text
-read required variables
-→ detect missing values
-→ convert POSTGRES_PORT to int
-→ return immutable settings object
-```
-
-Configuration failures raise:
-
-```python
-RuntimeError
-```
-
-### Database Connection
-
-Created:
-
-```text
 src/database.py
-```
 
 Implemented:
 
-```python
 create_connection() -> psycopg.Connection
-```
-
-Connection flow:
-
-```text
-get_postgres_settings()
-→ psycopg.connect(...)
-→ PostgreSQL connection
-```
-
-Implemented a real health query:
-
-```python
 check_database_connection() -> bool
-```
 
 Health-check flow:
 
-```text
 open connection
 → create cursor
 → execute SELECT 1
 → fetch one row
-→ verify returned value equals 1
-→ close cursor
-→ commit/close connection
-```
+→ verify value equals 1
+→ close cursor and connection
 
-The function now proves that PostgreSQL can execute and return SQL results, not only that a network connection opened.
+The health check proves that PostgreSQL can execute and return SQL, not only that a network socket opened.
 
-### Basic Schema Initialization
+Database Initialization
 
-Implemented:
+Function:
 
-```python
 initialize_database() -> None
-```
 
-Created:
+Current initialization order:
 
-```text
-market_data
-```
+CREATE SCHEMA IF NOT EXISTS market_data
+→ create_market_prices_table()
+→ create_pipeline_run_table()
+→ create_pipeline_state_table()
 
-using:
+Creation order matters because:
 
-```sql
-CREATE SCHEMA IF NOT EXISTS market_data;
-```
+pipeline_state.last_successful_run_id
+references
+pipeline_run.run_id
 
-Verified through `psql`:
+All initialization statements execute inside one PostgreSQL transaction.
 
-```sql
-SELECT schema_name
-FROM information_schema.schemata
-WHERE schema_name = 'market_data';
-```
+Staging Table
 
-Initialization is safely repeatable.
+Table:
 
----
-
-## Sprint 8 — Staging Schema and Initial Load
-
-Status:
-
-```text
-Completed
-```
-
-Goal achieved:
-
-```text
-Store validated historical daily market data in PostgreSQL staging.
-```
-
-### Concepts Learned
-
-```text
-staging data layer
-table grain
-business key
-surrogate key
-primary key
-composite unique constraint
-NOT NULL constraints
-parameterized SQL
-DML versus DDL
-executemany()
-batch loading
-transaction ownership
-atomic rollback
-SELECT EXISTS
-database type adaptation
-initial-load guard
-```
-
-### Staging Namespace
-
-Current PostgreSQL namespace:
-
-```text
-market_data
-```
-
-Current staging table:
-
-```text
 market_data.daily_prices
-```
 
-Dedicated `staging`, `warehouse`, `operations` and `analytics` schemas have not yet been introduced.
+Table grain:
 
-### Table Grain
-
-One row represents:
-
-```text
 one market-price observation
-per data source
+per source_name
 per symbol
 per interval
-per price date
-```
+per price_date
 
-Database business key:
+Columns:
 
-```text
-source_name
-+ symbol
-+ interval
-+ price_date
-```
-
-`captured_at` is ingestion metadata and is not part of business identity.
-
-Two extractions of the same source observation may have different capture times but still represent the same market observation.
-
-### Table Definition
-
-Implemented:
-
-```python
-create_market_prices_table(
-    cursor: psycopg.Cursor,
-) -> None
-```
-
-The table contains:
-
-```text
 price_id      BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY
 source_name   TEXT NOT NULL
 symbol        TEXT NOT NULL
@@ -838,1070 +566,887 @@ close_price   NUMERIC NOT NULL
 volume        BIGINT NOT NULL
 captured_at   TIMESTAMPTZ NOT NULL
 raw_file_path TEXT NOT NULL
-```
 
-Business-key constraint:
+Business key:
 
-```sql
+source_name
++ symbol
++ interval
++ price_date
+
+Constraint:
+
 CONSTRAINT uq_daily_prices_business_key UNIQUE (
     source_name,
     symbol,
     interval,
     price_date
 )
-```
 
-The table uses both:
+Batch load function:
 
-```text
-price_id
-→ generated technical row identity
-
-source_name + symbol + interval + price_date
-→ real business uniqueness
-```
-
-### Transactional Initialization
-
-`initialize_database()` owns one connection and one cursor.
-
-Initialization order:
-
-```text
-open transaction
-→ create market_data schema
-→ create daily_prices table
-→ successful exit
-→ commit
-```
-
-If table creation fails, the initialization transaction rolls back.
-
-### Batch Loading
-
-Implemented:
-
-```python
 load_market_price_records(
     records: list[MarketPriceRecord],
 ) -> None
-```
 
 Behavior:
 
-```text
-empty records list
-→ return without opening a connection
+empty records
+→ return without opening connection
 
-non-empty records list
-→ build parameter tuples
+non-empty records
+→ create parameter tuples
 → open one connection
-→ open one cursor
 → cursor.executemany()
 → commit once
-```
 
-The insert excludes:
+Verified initial load:
 
-```text
-price_id
-```
-
-because PostgreSQL generates it automatically.
-
-The insert uses Psycopg `%s` parameters rather than string interpolation.
-
-Python values remain typed:
-
-```text
-str
-date
-Decimal
-int
-timezone-aware datetime
-```
-
-Psycopg adapts them to PostgreSQL types.
-
-### Initial Load
-
-Verified:
-
-```text
 30 validated AAPL records
 → 30 rows in market_data.daily_prices
-```
 
-Verified generated IDs after a clean development load:
+Verified duplicate protection:
 
-```text
-minimum price_id → 1
-maximum price_id → 30
-```
+same historical batch loaded again
+→ psycopg.errors.UniqueViolation
+→ complete transaction rolled back
+→ row count remained unchanged
 
-### Duplicate Protection
+Initial-Load Guard
 
-The same historical batch was deliberately loaded again.
+Function:
 
-PostgreSQL raised:
-
-```text
-psycopg.errors.UniqueViolation
-```
-
-The violated constraint was:
-
-```text
-uq_daily_prices_business_key
-```
-
-Example conflicting key:
-
-```text
-(twelve_data, AAPL, 1day, 2026-07-22)
-```
-
-After the failed batch:
-
-```text
-row count remained 30
-```
-
-This proves:
-
-```text
-database-level uniqueness works
-one failed row aborts the batch
-the complete transaction rolls back
-partial inserts are not committed
-```
-
-Current duplicate protection exists at two levels:
-
-```text
-Python validation
-→ detects duplicates inside the current record collection
-
-PostgreSQL unique constraint
-→ detects conflicts with already stored records
-```
-
-### Database Read Verification
-
-A temporary read function was used to fetch the latest stored row.
-
-Verified Psycopg read-back mappings:
-
-```text
-PostgreSQL DATE        → Python date
-PostgreSQL NUMERIC     → Python Decimal
-PostgreSQL BIGINT      → Python int
-PostgreSQL TIMESTAMPTZ → timezone-aware datetime
-```
-
-The temporary read helper can be removed because analytical reads will later receive a deliberate architecture.
-
-### Initial-Load Guard
-
-Implemented:
-
-```python
 market_prices_exist() -> bool
-```
 
-SQL:
+Current behavior:
 
-```sql
-SELECT EXISTS (
-    SELECT 1
-    FROM market_data.daily_prices
-);
-```
+daily_prices empty
+→ perform initial batch insert
 
-Behavior:
-
-```text
-(False,) → False
-(True,)  → True
-None     → False
-```
-
-Current pipeline rule:
-
-```text
-validation issues found
-→ skip database load
-
-no validation issues
-+ staging table empty
-→ perform initial historical load
-
-no validation issues
-+ staging table contains rows
-→ skip initial historical load
-```
-
-This avoids duplicate errors during repeated development runs.
+daily_prices contains any row
+→ skip initial load
 
 Important limitation:
 
-```text
-This is only an initial-load guard.
-It is not incremental extraction.
-It is not an upsert.
-It does not compare stored dates with provider dates.
-```
+This is only a temporary initial-load guard.
 
----
+It is not:
 
-# Current Configuration Contract
+incremental extraction
+per-asset state checking
+date-range comparison
+upsert logic
+correction handling
+multi-asset loading
 
-## Twelve Data
+This guard will be replaced by proper per-asset incremental logic in later sprints.
 
-```python
-get_twelve_data_api_key() -> str
-```
+Pipeline Run History
 
-Reads:
+Table:
 
-```text
-TWELVE_DATA_API_KEY
-```
+market_data.pipeline_run
 
-## PostgreSQL
+Grain:
 
-```python
-get_postgres_settings() -> PostgresSettings
-```
+one row per invocation of the top-level pipeline
 
-Reads:
+One execution of:
 
-```text
-POSTGRES_HOST
-POSTGRES_PORT
-POSTGRES_DB
-POSTGRES_USER
-POSTGRES_PASSWORD
-```
+python -m src.main
 
-No connection value is hard-coded into database logic.
+creates one run row.
 
----
+The row does not represent:
 
-# Current Transformation Contract
+one market-price observation
+one pipeline stage
+one asset-level event
 
-Input:
+Columns:
 
-```python
-data: dict
-ingestion_metadata: dict
-```
+run_id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY
+started_at        TIMESTAMPTZ NOT NULL
+finished_at       TIMESTAMPTZ
+status            TEXT NOT NULL
+run_type          TEXT NOT NULL
+requested_assets  TEXT[] NOT NULL
+rows_extracted    INTEGER NOT NULL DEFAULT 0
+rows_inserted     INTEGER NOT NULL DEFAULT 0
+rows_rejected     INTEGER NOT NULL DEFAULT 0
+error_message     TEXT
 
-Output:
+Allowed statuses:
 
-```python
-list[MarketPriceRecord]
-```
-
-The transformation layer assumes the required provider fields exist.
-
-Malformed dates, numeric values or missing keys currently raise their original Python exceptions.
-
----
-
-# Current Validation Contract
-
-Input:
-
-```python
-records: list[MarketPriceRecord]
-current_date: date
-```
-
-Output:
-
-```python
-list[MarketDataValidationIssue]
-```
-
-An empty list means:
-
-```text
-none of the currently implemented validation rules were violated
-```
-
-It does not prove that every possible market-data rule was checked.
-
-Current validation duplicate key:
-
-```text
-symbol + price_date
-```
-
-Current PostgreSQL uniqueness key is stronger:
-
-```text
-source_name + symbol + interval + price_date
-```
-
-This difference may be reviewed later if validation becomes provider- or interval-aware.
-
----
-
-# Current Database Contract
-
-Configuration:
-
-```python
-PostgresSettings
-```
-
-Connection:
-
-```python
-create_connection() -> psycopg.Connection
-```
-
-SQL health check:
-
-```python
-check_database_connection() -> bool
-```
-
-Initialization:
-
-```python
-initialize_database() -> None
-```
-
-Table DDL:
-
-```python
-create_market_prices_table(
-    cursor: psycopg.Cursor,
-) -> None
-```
-
-Batch load:
-
-```python
-load_market_price_records(
-    records: list[MarketPriceRecord],
-) -> None
-```
-
-Initial-load existence check:
-
-```python
-market_prices_exist() -> bool
-```
-
-Current connection path:
-
-```text
-src/main.py
-→ src/database.py
-→ src/config.py
-→ Psycopg
-→ localhost:5432
-→ Docker port mapping
-→ PostgreSQL 18
-→ financial_market_db
-→ market_data.daily_prices
-```
-
-No general query-execution abstraction exists.
-
-No upsert helper exists.
-
-No pipeline-run or pipeline-state tables exist.
-
----
-
-# Current Pipeline
-
-```text
-src/main.py
-    ↓
-src/api_client.py
-    ├── src/config.py
-    └── Twelve Data API
-    ↓
-validated raw dictionary
-    ↓
-src/raw_storage.py
-    ├── safe filenames
-    ├── UTC capture timestamp
-    ├── date-partitioned paths
-    ├── atomic raw writing
-    ├── immutable source preservation
-    ├── metadata sidecar
-    └── replay loading
-    ↓
-raw response + ingestion metadata
-    ↓
-src/transform.py
-    ├── metadata extraction
-    ├── observation normalization
-    ├── date conversion
-    ├── Decimal conversion
-    ├── volume conversion
-    └── lineage preservation
-    ↓
-list[MarketPriceRecord]
-    ↓
-src/validate.py
-    ├── negative-value checks
-    ├── OHLC relationship checks
-    ├── future-date check
-    ├── duplicate-key check
-    └── structured issues
-    ↓
-list[MarketDataValidationIssue]
-    ↓
-src/database.py
-    ├── load PostgresSettings
-    ├── open PostgreSQL connection
-    ├── execute SELECT 1 health query
-    ├── initialize schema
-    ├── initialize staging table
-    ├── check whether staging contains rows
-    └── batch insert validated records
-    ↓
-PostgreSQL 18 through Docker Compose
-    ↓
-market_data.daily_prices
-```
-
----
-
-# Current `main.py` Responsibilities
-
-`main.py` currently coordinates:
-
-```text
-request market data
-→ print response summary
-→ save raw response and metadata
-→ replay raw response
-→ load metadata sidecar
-→ transform observations
-→ validate records
-→ print validation summary
-→ check PostgreSQL availability
-→ initialize schema and table
-→ skip load when validation fails
-→ check whether initial data already exists
-→ perform or skip initial staging load
-```
-
-Current repeated-run behavior:
-
-```text
-market_data.daily_prices contains rows
-→ initial load skipped
-→ no UniqueViolation
-```
-
-Current limitation:
-
-```text
-main.py still performs a real Twelve Data API request on every run
-and consumes API credits even when the staging load is skipped.
-```
-
-This will be addressed through pipeline state and incremental extraction in later sprints.
-
-`main.py` should not own:
-
-* API implementation
-* secret loading
-* filename construction
-* JSON serialization
-* field-conversion rules
-* validation business rules
-* PostgreSQL connection details
-* SQL statements
-* table definitions
-* warehouse logic
-
----
-
-# Current Repository Structure
-
-```text
-financial_market_data_warehouse/
-├── bull.md/
-│   ├── DAILY_REPORT.md
-│   ├── PROJECT_STATE.md
-│   └── LEARNING_PROFILE.md
-│
-├── data/
-│   └── raw/
-│       └── .gitkeep
-│
-├── src/
-│   ├── __init__.py
-│   ├── api_client.py
-│   ├── config.py
-│   ├── database.py
-│   ├── main.py
-│   ├── raw_storage.py
-│   ├── transform.py
-│   └── validate.py
-│
-├── tests/
-│   └── fixtures/
-│       └── twelve_data_aapl_daily_sample.json
-│
-├── .env
-├── .env.example
-├── .gitignore
-├── compose.yaml
-├── requirements.txt
-└── .venv/
-```
-
-Do not assume additional modules exist.
-
-Files should be added only when their responsibility becomes necessary.
-
----
-
-# Responsibility Boundaries
-
-## `config.py`
-
-Owns:
-
-* environment loading
-* required configuration validation
-* Twelve Data API key
-* PostgreSQL connection settings
-* conversion of PostgreSQL port to `int`
-
-Must not:
-
-* perform API requests
-* open database connections
-* execute SQL
-* save raw files
-* transform records
-* validate financial data
-
----
-
-## `api_client.py`
-
-Owns:
-
-* provider endpoint
-* request parameters
-* timeout
-* HTTP handling
-* JSON decoding
-* provider error detection
-* outer response validation
-
-Must not:
-
-* save raw files
-* transform observations
-* connect to PostgreSQL
-* contain database SQL
-
----
-
-## `raw_storage.py`
-
-Owns:
-
-* safe raw filenames
-* date-partitioned paths
-* raw serialization
-* atomic file writing
-* metadata sidecars
-* replay loading
-
-Must not:
-
-* call the API
-* transform records
-* validate market values
-* connect to PostgreSQL
-
----
-
-## `transform.py`
-
-Owns:
-
-* typed normalized record contract
-* provider metadata extraction
-* observation conversion
-* date and numeric parsing
-* lineage preservation
-
-Must not:
-
-* call the API
-* write raw files
-* decide financial validity
-* connect to PostgreSQL
-* create SQL schemas or tables
-
----
-
-## `validate.py`
-
-Owns:
-
-* validation issue contract
-* record-level validation
-* collection-level duplicate detection
-* issue aggregation
-
-Must not:
-
-* transform source strings
-* modify normalized records
-* connect to PostgreSQL
-* decide transaction behavior
-
----
-
-## `database.py`
-
-Currently owns:
-
-* opening PostgreSQL connections through Psycopg
-* using validated PostgreSQL settings
-* executing the SQL health query
-* cursor and connection lifecycle
-* schema initialization
-* staging-table initialization
-* staging-table constraints
-* parameterized staging inserts
-* transactional batch loading
-* staging-row existence checks
-
-Must not currently own:
-
-* environment-variable loading
-* API logic
-* raw-file storage
-* transformation
-* validation
-* incremental API extraction
-* warehouse modeling
-* analytical reporting
-
-Its responsibility will continue to expand gradually as operational tables and state logic become necessary.
-
----
-
-## `main.py`
-
-Owns orchestration only.
-
-It should call stage-specific functions without containing their implementation details.
-
----
-
-# Security Rules
-
-* Never expose or log the Twelve Data API key.
-* Never expose or log the PostgreSQL password.
-* Keep `.env` ignored by Git.
-* Keep secrets out of `compose.yaml`.
-* Do not paste complete `docker compose config` output publicly because it resolves environment values.
-* Never preserve secret-bearing request URLs in tracebacks.
-* Do not put secrets in raw files or metadata.
-* Do not commit PostgreSQL data volumes.
-* Validate external values before using them in paths.
-* Do not silently overwrite raw source files.
-* Keep sanitized fixtures free of secrets.
-* Do not interpolate untrusted values directly into SQL.
-* Use parameterized SQL for data values.
-
----
-
-# Data Integrity Principles
-
-* Preserve raw provider responses before transformation.
-* Never silently modify source data.
-* Use typed records between transformation and validation.
-* Use `Decimal` for financial prices.
-* Keep transformation separate from validation.
-* Report invalid data explicitly.
-* Preserve raw-file lineage.
-* Treat `(symbol, price_date)` as the current validation duplicate key.
-* Treat `(source_name, symbol, interval, price_date)` as the staging business key.
-* Keep `captured_at` as lineage metadata, not business identity.
-* Protect required database fields with `NOT NULL`.
-* Use a generated surrogate primary key for technical row identity.
-* Use a composite unique constraint for business integrity.
-* Use transactions to prevent partial batch loads.
-* Do not rely only on Python validation for database integrity.
-* Do not rely only on Pandas duplicate removal.
-* Keep PostgreSQL data in a persistent named volume.
-* Do not delete the database volume unintentionally.
-* Do not silently ignore duplicate conflicts before upsert behavior is intentionally designed.
-
----
-
-# Verified Behavior
-
-## API and Raw Flow
-
-```text
-request successful
-→ 30 observations returned
-→ raw file saved
-→ metadata sidecar saved
-→ replay matches original
-```
-
-## Transformation and Validation
-
-```text
-30 normalized records
-→ 0 validation issues
-```
-
-Fixture:
-
-```text
-sanitized raw fixture
-→ replay without internet
-→ 3 typed records
-```
-
-## PostgreSQL Environment
-
-```text
-Docker Compose starts PostgreSQL 18
-→ persistent volume mounted
-→ port 5432 published
-→ health check becomes healthy
-→ psql connects successfully
-→ database name verified
-→ user verified
-→ Python connects through Psycopg
-→ SELECT 1 returns 1
-```
-
-## Schema and Table
-
-```text
-market_data schema exists
-→ daily_prices table exists
-→ primary key exists
-→ NOT NULL constraints exist
-→ business-key unique constraint exists
-```
-
-## Initial Load
-
-```text
-30 validated MarketPriceRecord objects
-→ executemany()
-→ one PostgreSQL transaction
-→ 30 staging rows
-```
-
-## Duplicate and Rollback Test
-
-```text
-same business keys loaded again
-→ UniqueViolation
-→ transaction rolled back
-→ row count remained 30
-```
-
-## Repeated Pipeline Run
-
-```text
-staging table contains rows
-→ market_prices_exist() returns True
-→ initial load skipped
-→ pipeline does not attempt duplicate insert
-```
-
----
-
-# Sprint 9 — Pipeline Run History and State
-
-## Status
-
-```text
-Not started
-```
-
-## Goal
-
-The pipeline should record every execution and know the latest successfully processed market date for each source, symbol and interval.
-
-## Planned Concepts
-
-```text
-pipeline control tables
-pipeline run
-pipeline state
-run ID
-watermark
-success semantics
-failure semantics
-started_at and finished_at
-operational metadata
-state advancement
-```
-
-## Planned Operational Tables
-
-### `pipeline_run`
-
-Provisional grain:
-
-```text
-one row per pipeline execution
-```
-
-Possible fields:
-
-```text
-run_id
-started_at
-finished_at
-status
-run_type
-requested_assets
-rows_extracted
-rows_inserted
-rows_updated
-rows_rejected
-error_message
-```
-
-Possible statuses:
-
-```text
 running
 success
 failed
-partial
-```
 
-The final design must be taught before implementation.
+Implemented:
 
-### `pipeline_state`
+create_pipeline_run_table()
+start_pipeline_run()
+mark_pipeline_run_success()
+mark_pipeline_run_failed()
 
-Provisional grain:
+Lifecycle:
 
-```text
-one row per data source, symbol and interval
-```
+pipeline starts
+→ insert row with status = running
+→ PostgreSQL generates run_id
+→ return run_id to Python
+→ execute pipeline
+→ update same row to success or failed
 
-Possible fields:
+The same row is updated throughout the execution.
 
-```text
+A separate row is not created for:
+
+start
+success
+failure
+
+Starting a run:
+
+start_pipeline_run(
+    run_type: str,
+    requested_assets: tuple[str, ...],
+    started_at: datetime,
+) -> int
+
+Uses:
+
+INSERT ... RETURNING run_id
+
+Successful completion:
+
+mark_pipeline_run_success(
+    run_id: int,
+    finished_at: datetime,
+    rows_extracted: int,
+    rows_inserted: int,
+    rows_rejected: int,
+) -> None
+
+Failed completion:
+
+mark_pipeline_run_failed(
+    run_id: int,
+    finished_at: datetime,
+    error_message: str,
+    rows_extracted: int,
+    rows_inserted: int,
+    rows_rejected: int,
+) -> None
+
+Both completion functions verify:
+
+cursor.rowcount == 1
+
+A missing run ID raises RuntimeError.
+
+Current counter semantics:
+
+rows_extracted
+→ observations received from Twelve Data
+
+rows_inserted
+→ records actually inserted into daily_prices
+
+rows_rejected
+→ validation issues found
+
+Repeated initial-load success example:
+
+status = success
+rows_extracted = 30
+rows_inserted = 0
+rows_rejected = 0
+
+This means:
+
+the API and processing succeeded
+but loading was deliberately skipped
+because staging already contained data
+
+It does not mean the run failed.
+
+Known limitation:
+
+If the Python process terminates after creating the run
+but before success or failure is recorded,
+a stale row may remain:
+
+status = running
+finished_at = NULL
+
+No heartbeat or stale-run recovery exists yet.
+
+Pipeline State
+
+Table:
+
+market_data.pipeline_state
+
+Purpose:
+
+store the current confirmed processing checkpoint
+for each independent data stream
+
+Grain:
+
+one row per source_name + symbol + interval
+
+Examples of separate state streams:
+
+twelve_data + AAPL + 1day
+twelve_data + AAPL + 1h
+twelve_data + MSFT + 1day
+another_provider + AAPL + 1day
+
+Columns:
+
 source_name
 symbol
 interval
 last_successful_date
 last_successful_run_id
 updated_at
-```
 
-Purpose:
+Primary key:
 
-```text
-support future incremental extraction
-```
+source_name
++ symbol
++ interval
 
-The database should become the main source of pipeline state.
+Foreign key:
 
-Do not rely only on a local file to track the latest processed date.
+last_successful_run_id
+→ market_data.pipeline_run(run_id)
 
-## Required Design Questions
+The foreign key proves:
 
-Before writing DDL, decide:
+the referenced run exists
 
-```text
-What exactly counts as one pipeline run?
-When is a run considered successful?
-Should validation issues produce failed, partial or successful status?
-When may pipeline_state advance?
-What should happen when raw storage succeeds but database loading fails?
-Should state be tracked per asset and interval?
-Which operations must share one database transaction?
-```
+It does not by itself prove:
 
-## Sprint 9 Boundary
+the referenced run has status = success
 
-Sprint 9 may implement:
+That success rule is enforced by pipeline flow and must later be covered by tests.
 
-```text
-pipeline_run table
-pipeline_state table
-start-run recording
-success recording
-failure recording
-last successful date storage
-state update after successful processing
-```
+Typed state snapshot:
 
-Do not implement yet:
+@dataclass(frozen=True)
+class PipelineState:
+    last_successful_date: date
+    last_successful_run_id: int
+    updated_at: datetime
 
-```text
-incremental API date-range calculation
+Implemented:
+
+create_pipeline_state_table()
+get_pipeline_state()
+insert_pipeline_state()
+update_pipeline_state()
+save_pipeline_state()
+get_latest_market_price_date()
+
+Read behavior:
+
+matching state exists
+→ return PipelineState
+
+matching state missing
+→ return None
+
+A missing state row means:
+
+no successful processing checkpoint exists yet
+for that source + symbol + interval
+
+It is not an error.
+
+Save behavior:
+
+state missing
+→ insert first checkpoint
+
+state exists
+→ update existing checkpoint
+
+Backward protection:
+
+existing checkpoint <= proposed checkpoint
+→ update allowed
+
+existing checkpoint > proposed checkpoint
+→ update rejected
+
+The current SQL protects against moving the checkpoint backwards.
+
+Pipeline state uses the latest date actually stored in PostgreSQL:
+
+SELECT MAX(price_date)
+FROM market_data.daily_prices
+WHERE source_name = %s
+  AND symbol = %s
+  AND interval = %s;
+
+Function:
+
+get_latest_market_price_date(
+    source_name: str,
+    symbol: str,
+    interval: str,
+) -> date | None
+
+This is intentional.
+
+The pipeline does not use:
+
+latest date returned by API
+
+as the state checkpoint.
+
+It uses:
+
+latest matching date confirmed in PostgreSQL
+
+This prevents a skipped or failed load from advancing state beyond stored data.
+
+Core invariant:
+
+pipeline_state must never claim progress
+that PostgreSQL has not successfully stored
+
+Pipeline Run vs Pipeline State
+
+pipeline_run
+→ execution history
+
+pipeline_state
+→ current confirmed progress
+
+pipeline_run grain:
+
+one row per top-level execution
+
+pipeline_state grain:
+
+one row per source + symbol + interval
+
+pipeline_run is historical and append-oriented.
+
+pipeline_state is current and update-oriented.
+
+A failed run:
+
+is recorded in pipeline_run
+does not advance pipeline_state
+
+A successful repeated run may:
+
+keep the same last_successful_date
+update last_successful_run_id
+update updated_at
+
+Sprint 9 Final Verification
+
+Verified successful repeated initial-load run:
+
+run_id = 25
+status = success
+rows_extracted = 30
+rows_inserted = 0
+rows_rejected = 0
+error_message = NULL
+
+Verified state after run 25:
+
+source_name = twelve_data
+symbol = AAPL
+interval = 1day
+last_successful_date = 2026-07-22
+last_successful_run_id = 25
+
+Verified state creation:
+
+missing pipeline_state row
+→ save_pipeline_state()
+→ inserted first checkpoint
+
+Verified state update:
+
+existing state
++ same or newer checkpoint
+→ same row updated
+
+Verified backward protection:
+
+existing newer checkpoint
++ proposed older checkpoint
+→ RuntimeError
+→ state unchanged
+
+Verified failed-run behavior using a temporary forced failure:
+
+run_id = 18
+status = failed
+error_message = Temporary pipeline-state failure test
+
+After the failed run:
+
+pipeline_state remained linked to the previous successful run
+last_successful_date did not advance
+
+Verified database bootstrap behavior:
+
+check database
+→ initialize tables
+→ start tracked run
+
+This supports execution against a fresh database.
+
+Current Transaction Model
+
+Each database function currently owns its own connection and transaction.
+
+Current sequence may use separate transactions for:
+
+staging load
+state read
+state insert or update
+run success update
+run failure update
+
+This creates an important known limitation:
+
+the full successful pipeline database work
+is not one atomic PostgreSQL transaction
+
+Example possible inconsistency:
+
+data load commits
+→ state update fails
+
+Result:
+
+data may be ahead of state
+
+This is inconvenient but safer than:
+
+state ahead of data
+
+A stale checkpoint may cause reprocessing.
+
+An advanced checkpoint with missing data may cause silent skipping.
+
+Current architecture intentionally prefers:
+
+state never ahead of confirmed stored data
+
+Future transaction design should likely group:
+
+staging upsert
+→ warehouse updates
+→ pipeline_state update
+
+inside one logical transaction per asset or batch.
+
+Raw-file writing remains outside PostgreSQL and requires separate failure reasoning.
+
+Current Concurrency Limitation
+
+Current state coordinator:
+
+save_pipeline_state()
+
+performs:
+
+SELECT current state
+→ INSERT or UPDATE
+
+The operations use separate database calls.
+
+This is acceptable for the current single-process development stage.
+
+It is not fully safe for concurrent pipeline processes because another process could modify the state between the read and write.
+
+Concurrency-safe conflict handling belongs to later PostgreSQL work.
+
+Do not introduce ON CONFLICT during Sprint 10 unless the sprint plan is intentionally changed.
+
+Current Success Semantics
+
+A tracked pipeline run is successful when:
+
+API request succeeds
+raw response is saved
+metadata sidecar is saved
+raw replay succeeds
+transformation succeeds
+validation returns no issues
+staging load succeeds or is deliberately skipped
+latest stored database date is found
+pipeline state is saved successfully
+pipeline run is marked success
+
+A deliberate staging skip can still be successful.
+
+A missing inserted-row count does not automatically mean failure.
+
+Current Failure Semantics
+
+Critical failures include:
+
+API request exception
+raw-storage failure
+raw-replay failure
+transformation failure
+validation issues
+staging load failure
+latest stored date missing
+pipeline-state save failure
+pipeline-run completion update failure
+
+After run_id exists:
+
+critical failure
+→ mark run failed
+→ save current counters
+→ save concise error message
+→ re-raise original exception
+
+Before run_id exists:
+
+database bootstrap failure
+or start_pipeline_run() failure
+→ no run row exists to update
+→ original exception is re-raised
+
+Current Known Limitations
+
+1. Single Asset
+
+The pipeline currently processes only:
+
+AAPL
+
+Multi-asset request and failure policy are not implemented.
+
+2. Initial-Load Guard Is Global
+
+market_prices_exist()
+
+checks whether the staging table contains any rows.
+
+It does not check state per asset.
+
+3. No Incremental API Request Planning
+
+The API request does not yet use:
+
+start_date
+end_date
+last_successful_date
+overlap window
+
+4. No Upsert
+
+The staging load currently uses normal INSERT.
+
+Duplicate business keys raise UniqueViolation.
+
+5. No Correction Handling
+
+If the provider corrects an existing price date, the current load cannot update that row.
+
+6. Separate Database Transactions
+
+Data, state, and run completion do not yet commit atomically.
+
+7. State Read-Then-Write Race
+
+save_pipeline_state() is not concurrency-safe.
+
+8. Stale Running Runs
+
+Unexpected process termination can leave a run in running.
+
+9. Validation Issue Count
+
+rows_rejected counts issues, not unique records.
+
+10. No Automated Sprint 9 Tests Yet
+
+The run-history and state behavior were verified manually in PostgreSQL.
+
+Automated database and coordinator tests remain for later testing work.
+
+Current Files and Responsibilities
+
+src/main.py
+→ top-level pipeline coordination
+
+src/config.py
+→ API and PostgreSQL configuration
+
+src/api_client.py
+→ Twelve Data request and provider-level error handling
+
+src/raw_storage.py
+→ immutable raw JSON and metadata storage
+
+src/transform.py
+→ typed normalization
+
+src/validate.py
+→ structured market-data validation
+
+src/database.py
+→ PostgreSQL connections, initialization, staging, run history, state
+
+No general SQL execution abstraction exists.
+
+No incremental extraction module exists yet.
+
+No upsert module exists yet.
+
+No warehouse module exists yet.
+
+Current Important Functions
+
+Configuration
+
+get_twelve_data_api_key() -> str
+get_postgres_settings() -> PostgresSettings
+
+API
+
+request_time_series(
+    symbol: str,
+    interval: str,
+) -> dict
+
+Raw Storage
+
+store_raw_response()
+load_raw_response()
+build_raw_metadata_path()
+
+Transformation
+
+transform_time_series_response(
+    data: dict,
+    ingestion_metadata: dict,
+) -> list[MarketPriceRecord]
+
+Validation
+
+validate_market_price_records(
+    records: list[MarketPriceRecord],
+    current_date: date,
+) -> list[MarketDataValidationIssue]
+
+Database Bootstrap and Staging
+
+create_connection()
+check_database_connection()
+initialize_database()
+create_market_prices_table()
+load_market_price_records()
+market_prices_exist()
+get_latest_market_price_date()
+
+Run History
+
+create_pipeline_run_table()
+start_pipeline_run()
+mark_pipeline_run_success()
+mark_pipeline_run_failed()
+
+State
+
+create_pipeline_state_table()
+get_pipeline_state()
+insert_pipeline_state()
+update_pipeline_state()
+save_pipeline_state()
+
+Next Sprint
+
+Sprint 10 — Incremental Extraction
+
+Goal:
+
+use pipeline_state to decide what date range should be requested
+instead of always performing the same initial historical request
+
+Learning topics:
+
+full load versus incremental load
+watermarks
+control tables as operational memory
+inclusive and exclusive date boundaries
+next required date
+assets with no state
+assets with existing state
+assets with different checkpoint dates
 overlap windows
-ON CONFLICT staging upserts
-provider correction handling
-warehouse dimensions
-fact tables
+late-arriving data
+corrected provider observations
+safe request planning
+
+Expected architecture direction:
+
+read pipeline_state
+→ choose full-load or incremental path
+→ calculate requested date range
+→ call API with that range
+→ preserve raw response
+→ transform and validate
+
+Do not begin yet:
+
+ON CONFLICT upserts
+staging correction updates
+warehouse modeling
 analytical SQL
-```
 
----
+These belong to later sprints.
 
-# Not Yet Implemented
+Sprint 10 Starting Questions
 
-Do not assume these exist:
+The next session should begin by teaching:
 
-* pipeline-run table
-* pipeline-state table
-* generated run IDs in application flow
-* run status updates
-* failure recording
-* row-count run metrics
-* watermarks
-* last-successful-date lookup
-* incremental API extraction
-* overlap-window policy
-* staging upserts
-* corrected-record updates
-* idempotent loading
-* warehouse schemas
-* warehouse dimensions
-* fact tables
-* analytical SQL
-* PostgreSQL integration tests
-* structured logging
-* retries
-* scheduling
-* reports
-* portfolio diagrams
+What is a watermark operationally?
+Why is pipeline_state the source of the watermark?
+What does no state row mean?
+Should the next request begin on the stored date or the following date?
+What is an inclusive boundary?
+What is an exclusive boundary?
+Why might an overlap window be useful?
+What can go wrong if the provider corrects older data?
 
----
+Do not begin implementation before these rules are understood.
 
-# Near-Term Sprint Order
+Learning Workflow
 
-```text
-Sprint 9
-Pipeline Run History and State
+For each new concept:
 
-Sprint 10
-Incremental Extraction
+Explain what it means.
 
-Sprint 11
-Upserts, Deduplication and Idempotency
+Explain why it exists.
 
-Sprint 12
-Warehouse Modeling
+Show where it fits in the architecture.
 
-Sprint 13
-Warehouse Loading
+Teach the exact Python or SQL syntax.
 
-Sprint 14
-Analytical SQL
-```
+Show a small unrelated example.
 
-Do not skip directly to incremental extraction, upserts or warehouse modeling.
+Explain common mistakes.
 
----
+Give one focused project task.
 
-# Learning Workflow
+Let the user implement it.
 
-For every new concept:
+Review only important issues.
 
-1. Explain what it means.
-2. Explain why it exists.
-3. Explain where it fits in the architecture.
-4. Teach the exact syntax.
-5. Show a small unrelated example.
-6. Explain important mistakes.
-7. Give one focused task.
-8. Let the user implement it.
-9. Review only important issues.
+Continue at a good pace.
 
-Default language:
+The user should write the implementation.
 
-```text
-English
-```
+Do not provide complete project functions before teaching the concept.
 
-Code, commands, SQL and identifiers remain in English.
+Run Commands
 
-Keep explanations concise but complete.
+Activate environment:
 
-Move at a good pace.
+source .venv/bin/activate
 
-Do not provide full project files unless explicitly requested.
+Start PostgreSQL:
 
-Do not introduce concepts before their sprint unless needed to explain an architectural boundary.
+docker compose up -d
 
----
+Check Docker:
 
-# Next Session Start
+docker compose ps
 
-Begin:
+Run pipeline:
 
-```text
-Sprint 9 — Pipeline Run History and State
-```
+python -m src.main
 
-Current starting point:
+Open PostgreSQL:
 
-```text
-Sprints 1–8 are complete.
+docker compose exec database psql -U harry -d financial_market_db
 
-PostgreSQL 18 runs through Docker Compose.
+Run tests:
 
-market_data.daily_prices contains 30 AAPL daily observations.
+python -m pytest
 
-Database initialization is repeatable.
+Useful PostgreSQL Queries
 
-Batch loading is transactional.
+Latest runs:
 
-The unique business-key constraint prevents duplicate observations.
+SELECT
+    run_id,
+    started_at,
+    finished_at,
+    status,
+    run_type,
+    requested_assets,
+    rows_extracted,
+    rows_inserted,
+    rows_rejected,
+    error_message
+FROM market_data.pipeline_run
+ORDER BY run_id DESC;
 
-Repeated runs currently skip the initial load when staging contains data.
-```
+Current state:
+
+SELECT
+    source_name,
+    symbol,
+    interval,
+    last_successful_date,
+    last_successful_run_id,
+    updated_at
+FROM market_data.pipeline_state;
+
+Latest stored market date:
+
+SELECT MAX(price_date)
+FROM market_data.daily_prices
+WHERE source_name = 'twelve_data'
+  AND symbol = 'AAPL'
+  AND interval = '1day';
+
+Staging row count:
+
+SELECT COUNT(*)
+FROM market_data.daily_prices;
+
+Files Most Recently Updated
+
+src/database.py
+src/main.py
+DAILY_REPORT.md
+PROJECT_STATE.md
+
+Next Session Starting Point
+
+Start with:
+
+Sprint 10 — Incremental Extraction
 
 First topic:
 
-```text
-What a pipeline run represents
-→ why operational run history is needed
-→ define the grain and lifecycle of pipeline_run
-```
+pipeline_state as a watermark source
 
-Then:
+Then teach:
 
-```text
-running / success / failed statuses
-→ run timestamps and metrics
-→ basic pipeline_run DDL
-```
+full-load decision
+incremental-load decision
+date-boundary semantics
 
-After that:
-
-```text
-pipeline_state
-→ watermarks
-→ last successful date per source, symbol and interval
-→ safe state advancement
-```
-
-Do not begin incremental API extraction until Sprint 9 state semantics are complete.
+Do not start with upserts, warehouse tables, or analytical SQL.

@@ -1,6 +1,6 @@
 # Run with:         python -m src.main
 
-from datetime import date
+from datetime import datetime, timezone, date
 from src.api_client import request_time_series
 from src.raw_storage import( 
     store_raw_response,
@@ -18,58 +18,120 @@ from src.database import(
     initialize_database,
     load_market_price_records,
     market_prices_exist,
-
-
+    start_pipeline_run,
+    mark_pipeline_run_success,
+    mark_pipeline_run_failed,
+    save_pipeline_state,
+    get_latest_market_price_date,
 )
+
 def main() -> None:
     symbol = "AAPL"
-    interval = "1day"   
-    data = request_time_series(
-        symbol=symbol,
-        interval=interval,
-    )
-
-    print("Financial Market Data Warehouse started successfully")
-    print(f"Symbol: {data['meta']['symbol']}")
-    print(f"Status: {data['status']}")
-    print(f"Observations: {len(data['values'])}")
-    output_path = store_raw_response(
-        data=data,
-        symbol=symbol,
-        interval=interval,
-    )
-    print(f"Raw response saved to: {output_path}")
-    loaded_data = load_raw_response(output_path)
-    print(f"Replay matches original: {loaded_data == data}")
-
-    metadata_path = build_raw_metadata_path(output_path)
-    ingestion_metadata = load_raw_response(metadata_path)
+    interval = "1day" 
     
-    records = transform_time_series_response(
-    data=loaded_data,
-    ingestion_metadata = ingestion_metadata
-)   
-    validation_issues = validate_market_price_records(records=records,current_date=date.today(),)
-    print(f"Observations transformed: {len(records)}")
-    print(f"Validation issues: {len(validation_issues)}")
-
-    if validation_issues:
-        print(validation_issues[0])
-        
     database_is_available = check_database_connection()
-    print(f"Database connection successful: {database_is_available}")
 
-    if database_is_available:
-        initialize_database()
-        print("Database initialized successfully")
+    if not database_is_available:
+        raise RuntimeError("Database health check failed")
+
+    print("Database connection successful: True")
+
+    initialize_database()
+    print("Database initialized successfully")
+
+    run_id: int | None = None  
+    rows_extracted = 0
+    rows_inserted = 0
+    rows_rejected = 0
+    try:
+
+        run_id = start_pipeline_run(run_type="initial",requested_assets=(symbol,),started_at=datetime.now(timezone.utc),)
+
+        data = request_time_series(
+            symbol=symbol,
+            interval=interval,
+        )
+        rows_extracted = len(data["values"])
+        print("Financial Market Data Warehouse started successfully")
+        print(f"Symbol: {data['meta']['symbol']}")
+        print(f"Status: {data['status']}")
+        print(f"Observations: {len(data['values'])}")
+        output_path = store_raw_response(
+            data=data,
+            symbol=symbol,
+            interval=interval,
+        )
+        print(f"Raw response saved to: {output_path}")
+        loaded_data = load_raw_response(output_path)
+        print(f"Replay matches original: {loaded_data == data}")
+
+        metadata_path = build_raw_metadata_path(output_path)
+        ingestion_metadata = load_raw_response(metadata_path)
+        
+        records = transform_time_series_response(
+        data=loaded_data,
+        ingestion_metadata = ingestion_metadata
+    )   
+        validation_issues = validate_market_price_records(records=records,current_date=date.today(),)
+        print(f"Observations transformed: {len(records)}")
+        print(f"Validation issues: {len(validation_issues)}")
+        rows_rejected = len(validation_issues)
 
         if validation_issues:
-            print("Market-price load skipped because validation issues were found")
-        elif market_prices_exist():
+            print(validation_issues[0])
+            raise RuntimeError("Market-price validation failed")
+         
+        if market_prices_exist():
             print("Initial market-price load skipped: staging table already contains data")
         else:
             load_market_price_records(records)
-            print(f"Market-price records loaded: {len(records)}")
+            rows_inserted = len(records)
+            print(f"Market-price records loaded: {rows_inserted}")
+
+
+        latest_stored_date = get_latest_market_price_date(
+            source_name=records[0].source_name,
+            symbol=symbol,
+            interval=interval,
+        )
+
+        if latest_stored_date is None:
+            raise RuntimeError(
+                "No stored market-price date was found after database processing"
+            )
+
+        save_pipeline_state(
+            source_name=records[0].source_name,
+            symbol=symbol,
+            interval=interval,
+            last_successful_date=latest_stored_date,
+            last_successful_run_id=run_id,
+            updated_at=datetime.now(timezone.utc),
+        )
+
+    except Exception as error:
+        if run_id is not None:
+            mark_pipeline_run_failed(
+                run_id=run_id,
+                finished_at=datetime.now(timezone.utc),
+                error_message=str(error),
+                rows_extracted=rows_extracted,
+                rows_inserted=rows_inserted,
+                rows_rejected=rows_rejected,
+            )
+        raise
+
+    else:
+        if run_id is None:
+            raise RuntimeError("Pipeline completed without a run ID")
+
+        mark_pipeline_run_success(
+            run_id=run_id,
+            finished_at=datetime.now(timezone.utc),
+            rows_extracted=rows_extracted,
+            rows_inserted=rows_inserted,
+            rows_rejected=rows_rejected,
+        )
 
 
 if __name__ == "__main__":

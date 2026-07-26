@@ -3,7 +3,7 @@
 
 ## Date
 
-2026-07-23
+2026-07-26
 
 ## Project
 
@@ -11,171 +11,176 @@ Project 3 — Financial Market Data Warehouse
 
 ## Completed Today
 
-### Sprint 7 — PostgreSQL Fundamentals and Docker Database
-
-Sprint 7 was completed.
-
-Improved the database health check so it now executes a real SQL query:
-
-```sql
-SELECT 1
-```
-
-Learned and used:
+Completed:
 
 ```text
-cursor
-execute()
-fetchone()
-connection context manager
-cursor context manager
+Sprint 9 — Pipeline Run History and State
 ```
 
-Implemented a repeatable database initialization flow.
-
-Created the PostgreSQL schema:
+Finished the second half of the sprint:
 
 ```text
-market_data
+Pipeline State
 ```
-
-using:
-
-```sql
-CREATE SCHEMA IF NOT EXISTS
-```
-
-Verified manually through `psql` that the schema exists.
-
----
-
-### Sprint 8 — Staging Schema and Initial Load
-
-Sprint 8 was completed.
 
 Created:
 
 ```text
-market_data.daily_prices
+market_data.pipeline_state
 ```
 
-The table includes:
+The table grain is:
 
 ```text
-generated BIGINT primary key
-TEXT source and asset metadata
-DATE price date
-NUMERIC OHLC prices
-BIGINT volume
-TIMESTAMPTZ capture time
-raw-file lineage
-```
-
-Added database-level business uniqueness over:
-
-```text
-source_name
-symbol
-interval
-price_date
-```
-
-Implemented the schema and table initialization inside one PostgreSQL transaction.
-
-Implemented batch loading with:
-
-```python
-cursor.executemany()
-```
-
-The loader:
-
-```text
-receives validated MarketPriceRecord objects
-builds parameter tuples
-opens one connection
-uses one cursor
-inserts the complete batch
-commits once
-```
-
-Verified the initial load:
-
-```text
-30 normalized AAPL records
-→ 30 PostgreSQL staging rows
-```
-
-Verified PostgreSQL type adaptation by reading a stored row back into Python.
-
-Confirmed mappings include:
-
-```text
-DATE        → date
-NUMERIC     → Decimal
-BIGINT      → int
-TIMESTAMPTZ → timezone-aware datetime
-```
-
-Deliberately ran the same load again.
-
-PostgreSQL raised:
-
-```text
-psycopg.errors.UniqueViolation
-```
-
-The table remained at 30 rows, proving:
-
-```text
-unique constraint works
-transaction rollback works
-partial batches are not committed
+one row per source_name + symbol + interval
 ```
 
 Implemented:
 
 ```python
-market_prices_exist() -> bool
+@dataclass(frozen=True)
+class PipelineState
+
+create_pipeline_state_table()
+get_pipeline_state()
+insert_pipeline_state()
+update_pipeline_state()
+save_pipeline_state()
+get_latest_market_price_date()
 ```
 
-The pipeline now uses an initial-load guard:
+The state table stores:
 
 ```text
-empty staging table
-→ load historical records
-
-staging table already contains data
-→ skip initial load
+source_name
+symbol
+interval
+last_successful_date
+last_successful_run_id
+updated_at
 ```
 
-Repeated pipeline runs no longer crash or insert duplicate rows.
-
-## Current Database Flow
+Database constraints:
 
 ```text
-validated MarketPriceRecord objects
-→ initialize PostgreSQL schema and table
-→ check whether staging already contains data
-→ batch insert with executemany()
-→ market_data.daily_prices
+composite primary key:
+source_name + symbol + interval
+
+foreign key:
+last_successful_run_id
+→ pipeline_run.run_id
+```
+
+Implemented state behavior:
+
+```text
+missing state
+→ insert first checkpoint
+
+existing state
+→ update current checkpoint
+
+older proposed checkpoint
+→ reject backward movement
+
+failed pipeline run
+→ do not advance state
+```
+
+Pipeline state now uses:
+
+```sql
+MAX(price_date)
+```
+
+from `market_data.daily_prices`.
+
+This ensures the checkpoint represents data actually stored in PostgreSQL rather than only data returned by the API.
+
+Integrated state tracking into `main.py`.
+
+Current successful flow:
+
+```text
+check PostgreSQL
+→ initialize schema and tables
+→ create pipeline run
+→ request API data
+→ preserve raw response
+→ transform
+→ validate
+→ load or deliberately skip staging
+→ read latest stored market date
+→ save pipeline state
+→ mark pipeline run successful
+```
+
+Failure flow:
+
+```text
+critical failure after run creation
+→ mark pipeline run failed
+→ do not advance pipeline state
+→ re-raise original exception
+```
+
+Improved bootstrap behavior:
+
+```text
+database health check and table initialization
+happen before start_pipeline_run()
+```
+
+This allows the pipeline to work on a fresh database where the operational tables do not exist yet.
+
+## Verified Behavior
+
+Verified manually in PostgreSQL:
+
+```text
+missing state creates a new row
+newer checkpoint updates the existing row
+older checkpoint is rejected
+repeated initial-load run remains successful
+skipped staging load records rows_inserted = 0
+state date remains equal to the latest stored database date
+last_successful_run_id updates to the latest successful run
+failed run does not advance pipeline state
+```
+
+Final verified result:
+
+```text
+pipeline_run:
+run_id = 25
+status = success
+rows_extracted = 30
+rows_inserted = 0
+rows_rejected = 0
+```
+
+```text
+pipeline_state:
+source_name = twelve_data
+symbol = AAPL
+interval = 1day
+last_successful_date = 2026-07-22
+last_successful_run_id = 25
 ```
 
 ## Key Lessons
 
-* A successful connection is weaker than successfully executing and fetching a SQL query.
-* Cursors execute SQL and retrieve query results.
-* Related DDL operations should share one transaction.
-* PostgreSQL schemas organize database objects into namespaces.
-* `IF NOT EXISTS` makes initialization safely repeatable.
-* A surrogate primary key and a business-key unique constraint serve different purposes.
-* `captured_at` is ingestion metadata and should not define market-observation uniqueness.
-* Parameterized SQL keeps values separate from SQL structure.
-* `executemany()` loads multiple parameter tuples through one cursor.
-* One transaction prevents partially committed batches.
-* Python duplicate validation and PostgreSQL uniqueness protect different boundaries.
-* `SELECT EXISTS` is appropriate when only a yes/no answer is required.
-* The current initial-load guard is not yet incremental loading or an upsert.
+* `pipeline_run` stores execution history.
+* `pipeline_state` stores the current confirmed processing checkpoint.
+* Pipeline-state grain must match the independent processing stream.
+* A missing state row means no successful checkpoint exists yet.
+* State must never move ahead of successfully stored database data.
+* State should not move backwards.
+* `MAX(price_date)` returns the latest confirmed stored observation date.
+* An aggregate query with no matching rows returns `(None,)`.
+* A stale checkpoint is safer than an advanced checkpoint with missing data.
+* Foreign keys prove that a referenced run exists, but not that its status is successful.
+* Bootstrap work may need to happen before tracked pipeline execution begins.
 
 ## Files Updated
 
@@ -184,50 +189,46 @@ src/database.py
 src/main.py
 ```
 
-## Current Verified Behavior
+## Known Limitation
+
+Current state coordination uses separate database connections:
 
 ```text
-PostgreSQL container healthy
-→ SQL health query succeeds
-→ market_data schema initialized
-→ daily_prices staging table initialized
-→ 30 records loaded
-→ values read back correctly
-→ duplicate batch rejected
-→ failed batch rolled back
-→ repeated pipeline run skips initial load
+SELECT current state
+→ INSERT or UPDATE state
 ```
+
+The data load, state update and run-success update are also separate PostgreSQL transactions.
+
+This is acceptable for the current stage.
+
+Transaction-boundary improvements and concurrency-safe conflict handling will be addressed later.
 
 ## Next Session
 
 Begin:
 
 ```text
-Sprint 9 — Pipeline Run History and State
+Sprint 10 — Incremental Extraction
 ```
 
 Next topics:
 
 ```text
-pipeline runs
-run IDs
-control tables
-pipeline status
+full load versus incremental load
 watermarks
-last successful date
-state updates
-success and failure semantics
+using pipeline_state as the checkpoint source
+inclusive and exclusive date boundaries
+calculating the next required date
+assets with no existing state
+overlap windows
+late or corrected provider data
 ```
 
 Do not begin yet:
 
 ```text
-incremental API extraction
-overlap windows
-ON CONFLICT upserts
-warehouse dimensions
-fact tables
+PostgreSQL ON CONFLICT upserts
+warehouse modeling
 analytical SQL
 ```
-
-Those belong to later sprints.
