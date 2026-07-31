@@ -15,6 +15,7 @@ from src.validate import(
 )
 from src.database import(
     check_database_connection,
+    get_pipeline_state,
     initialize_database,
     load_market_price_records,
     market_prices_exist,
@@ -23,6 +24,9 @@ from src.database import(
     mark_pipeline_run_failed,
     save_pipeline_state,
     get_latest_market_price_date,
+)
+from src.incremental import(
+    build_extraction_plan,
 )
 
 def main() -> None:
@@ -43,6 +47,20 @@ def main() -> None:
     rows_extracted = 0
     rows_inserted = 0
     rows_rejected = 0
+
+    pipeline_state = get_pipeline_state(source_name= "twelve_data",symbol= symbol, interval= interval)
+    if pipeline_state is None:
+            last_successful_date = None
+    else:
+            last_successful_date = pipeline_state.last_successful_date
+    extraction_plan = build_extraction_plan(
+        last_successful_date=last_successful_date,
+        full_load_start_date=date(2021, 1, 1),
+        end_date=date.today(),
+        overlap_days=3,
+    )
+
+    print(extraction_plan)
     try:
 
         run_id = start_pipeline_run(run_type="initial",requested_assets=(symbol,),started_at=datetime.now(timezone.utc),)
