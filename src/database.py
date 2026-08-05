@@ -73,12 +73,12 @@ def create_market_prices_table(
 
 def load_market_price_records(
     records: list[MarketPriceRecord],
-) -> None:
+) -> tuple[int, int]:
     if not records:
-        return
+        return 0,0
 
     insert_query = """
-        INSERT INTO market_data.daily_prices (
+        INSERT INTO market_data.daily_prices AS existing(
             source_name,
             symbol,
             interval,
@@ -97,6 +97,35 @@ def load_market_price_records(
             %s, %s, %s, %s, %s, %s, %s,
             %s, %s, %s, %s, %s, %s
         )
+        ON CONFLICT (
+            source_name,
+            symbol,
+            interval,
+            price_date
+            )
+        DO UPDATE
+        SET
+            currency = EXCLUDED.currency,
+            exchange = EXCLUDED.exchange,
+            open_price = EXCLUDED.open_price,
+            high_price = EXCLUDED.high_price,
+            low_price = EXCLUDED.low_price,
+            close_price = EXCLUDED.close_price,
+            volume = EXCLUDED.volume,
+            captured_at = EXCLUDED.captured_at,
+            raw_file_path = EXCLUDED.raw_file_path
+        WHERE
+            existing.currency IS DISTINCT FROM EXCLUDED.currency
+            OR existing.exchange IS DISTINCT FROM EXCLUDED.exchange
+            OR existing.open_price IS DISTINCT FROM EXCLUDED.open_price
+            OR existing.high_price IS DISTINCT FROM EXCLUDED.high_price
+            OR existing.low_price IS DISTINCT FROM EXCLUDED.low_price
+            OR existing.close_price IS DISTINCT FROM EXCLUDED.close_price
+            OR existing.volume IS DISTINCT FROM EXCLUDED.volume
+
+        RETURNING
+            old.price_id IS NULL AS was_inserted,
+            old.price_id IS NOT NULL AS was_updated;
     """
 
     values = [
@@ -117,13 +146,32 @@ def load_market_price_records(
         )
         for record in records
     ]
+    rows_inserted = 0
+    rows_updated = 0
 
     with create_connection() as connection:
         with connection.cursor() as cursor:
             cursor.executemany(
                 insert_query,
                 values,
+                returning=True,
             )
+
+            for result_cursor in cursor.results():
+                result = result_cursor.fetchone()
+
+                if result is None:
+                    continue
+
+                was_inserted, was_updated = result
+
+                if was_inserted:
+                    rows_inserted += 1
+
+                if was_updated:
+                    rows_updated += 1
+
+    return rows_inserted, rows_updated
 
 def market_prices_exist() -> bool:
     select_query = """
@@ -156,12 +204,21 @@ def create_pipeline_run_table(cursor: psycopg.Cursor,) -> None:
             CHECK (rows_extracted >= 0),
         rows_inserted INTEGER NOT NULL DEFAULT 0
             CHECK (rows_inserted >= 0),
+        rows_updated INTEGER NOT NULL DEFAULT 0
+            CHECK (rows_updated >= 0),
         rows_rejected INTEGER NOT NULL DEFAULT 0
             CHECK (rows_rejected >= 0),
         error_message TEXT
 );
     """
     cursor.execute(ddl_query)
+    alter_query = """
+        ALTER TABLE market_data.pipeline_run
+        ADD COLUMN IF NOT EXISTS rows_updated
+            INTEGER NOT NULL DEFAULT 0;
+    """
+
+    cursor.execute(alter_query)
 
 
 def start_pipeline_run(
@@ -204,7 +261,7 @@ def start_pipeline_run(
 
 
 
-def mark_pipeline_run_success(run_id: int,finished_at: datetime,rows_extracted: int,rows_inserted: int,rows_rejected: int,) -> None:
+def mark_pipeline_run_success(run_id: int,finished_at: datetime, rows_extracted: int, rows_inserted: int, rows_updated: int,rows_rejected: int,) -> None:
 
     update_query = """
             UPDATE market_data.pipeline_run
@@ -213,6 +270,7 @@ def mark_pipeline_run_success(run_id: int,finished_at: datetime,rows_extracted: 
                 status = %s,
                 rows_extracted = %s,
                 rows_inserted = %s,
+                rows_updated = %s,
                 rows_rejected = %s,
                 error_message = NULL
             WHERE run_id = %s;
@@ -223,6 +281,7 @@ def mark_pipeline_run_success(run_id: int,finished_at: datetime,rows_extracted: 
         "success",
         rows_extracted,
         rows_inserted,
+        rows_updated,
         rows_rejected,
         run_id,
     )
@@ -232,7 +291,7 @@ def mark_pipeline_run_success(run_id: int,finished_at: datetime,rows_extracted: 
             if cursor.rowcount != 1:
                 raise RuntimeError(f"Pipeline run {run_id} was not found")
 
-def mark_pipeline_run_failed(run_id: int,finished_at: datetime,error_message: str,rows_extracted: int,rows_inserted: int,rows_rejected: int,) -> None:
+def mark_pipeline_run_failed(run_id: int,finished_at: datetime,error_message: str,rows_extracted: int,rows_inserted: int,rows_updated: int,rows_rejected: int,) -> None:
 
     update_query = """
             UPDATE market_data.pipeline_run
@@ -241,6 +300,7 @@ def mark_pipeline_run_failed(run_id: int,finished_at: datetime,error_message: st
                 status = %s,
                 rows_extracted = %s,
                 rows_inserted = %s,
+                rows_updated = %s,
                 rows_rejected = %s,
                 error_message = %s
             WHERE run_id = %s;
@@ -251,6 +311,7 @@ def mark_pipeline_run_failed(run_id: int,finished_at: datetime,error_message: st
         "failed",
         rows_extracted,
         rows_inserted,
+        rows_updated,
         rows_rejected,
         error_message,
         run_id,

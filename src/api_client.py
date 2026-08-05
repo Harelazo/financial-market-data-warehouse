@@ -1,9 +1,9 @@
 import requests
-
+from datetime import date
 from src.config import get_twelve_data_api_key
 
-
-
+class TwelveDataNoDataError(Exception):
+    pass
 class TwelveDataAPIError(Exception):
     pass
 
@@ -17,6 +17,8 @@ class TwelveDataHTTPError(Exception):
 def request_time_series(
     symbol: str,
     interval: str,
+    start_date: date,
+    end_date: date
 ) -> dict:
     if not isinstance(symbol, str) or not symbol.strip():
         raise ValueError("symbol must be a non-empty string")
@@ -29,6 +31,8 @@ def request_time_series(
     params = {
         "symbol": symbol,
         "interval": interval,
+        "start_date": start_date.isoformat(),
+        "end_date": end_date.isoformat(),
         "apikey": api_key,
     }
 
@@ -46,15 +50,31 @@ def request_time_series(
         raise TwelveDataConnectionError(
              "Could not connect to Twelve Data"
         ) from error
-
     try:
         response.raise_for_status()
-    except requests.exceptions.HTTPError as error:
+
+    except requests.exceptions.HTTPError:
+        provider_message = (
+            f"Twelve Data returned HTTP {response.status_code}"
+        )
+
+        try:
+            error_data = response.json()
+        except requests.exceptions.JSONDecodeError:
+            pass
+        else:
+            if isinstance(error_data, dict):
+                message = error_data.get("message")
+
+                if isinstance(message, str) and message.strip():
+                    provider_message = message
+        if "No data is available" in provider_message:
+            raise TwelveDataNoDataError(provider_message) from None
+            
         raise TwelveDataHTTPError(
             status_code=response.status_code,
-            message=f"Twelve Data returned HTTP {response.status_code}",
+            message=provider_message,
         ) from None
-
 
     try:
         data = response.json()

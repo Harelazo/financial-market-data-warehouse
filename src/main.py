@@ -1,7 +1,13 @@
 # Run with:         python -m src.main
 
+# source .venv/bin/activate
+
+
 from datetime import datetime, timezone, date
-from src.api_client import request_time_series
+from src.api_client import (
+    request_time_series,
+    TwelveDataNoDataError,
+)
 from src.raw_storage import( 
     store_raw_response,
     load_raw_response,
@@ -18,7 +24,6 @@ from src.database import(
     get_pipeline_state,
     initialize_database,
     load_market_price_records,
-    market_prices_exist,
     start_pipeline_run,
     mark_pipeline_run_success,
     mark_pipeline_run_failed,
@@ -46,7 +51,9 @@ def main() -> None:
     run_id: int | None = None  
     rows_extracted = 0
     rows_inserted = 0
+    rows_updated = 0
     rows_rejected = 0
+
 
     pipeline_state = get_pipeline_state(source_name= "twelve_data",symbol= symbol, interval= interval)
     if pipeline_state is None:
@@ -60,14 +67,30 @@ def main() -> None:
         overlap_days=3,
     )
 
+
     print(extraction_plan)
     try:
 
-        run_id = start_pipeline_run(run_type="initial",requested_assets=(symbol,),started_at=datetime.now(timezone.utc),)
+        run_id = start_pipeline_run(run_type=extraction_plan.load_type,requested_assets=(symbol,),started_at=datetime.now(timezone.utc),)
+   
+        if not extraction_plan.should_extract:
+            print("No market data extraction is required")
+
+            mark_pipeline_run_success(
+                run_id=run_id,
+                finished_at=datetime.now(timezone.utc),
+                rows_extracted=0,
+                rows_inserted=0,
+                rows_updated = 0,
+                rows_rejected=0,
+            )
+            return
 
         data = request_time_series(
             symbol=symbol,
             interval=interval,
+            start_date=extraction_plan.start_date,
+            end_date= extraction_plan.end_date
         )
         rows_extracted = len(data["values"])
         print("Financial Market Data Warehouse started successfully")
@@ -98,14 +121,11 @@ def main() -> None:
         if validation_issues:
             print(validation_issues[0])
             raise RuntimeError("Market-price validation failed")
-         
-        if market_prices_exist():
-            print("Initial market-price load skipped: staging table already contains data")
-        else:
-            load_market_price_records(records)
-            rows_inserted = len(records)
-            print(f"Market-price records loaded: {rows_inserted}")
+                    
+        rows_inserted, rows_updated = load_market_price_records(records)
 
+        print(f"Market-price records inserted: {rows_inserted}")
+        print(f"Market-price records updated: {rows_updated}")
 
         latest_stored_date = get_latest_market_price_date(
             source_name=records[0].source_name,
@@ -127,6 +147,23 @@ def main() -> None:
             updated_at=datetime.now(timezone.utc),
         )
 
+    except TwelveDataNoDataError as error:
+        if run_id is None:
+            raise RuntimeError(
+                "No-data response occurred before a pipeline run was created"
+            ) from error
+
+        print(f"No market data was available: {error}")
+
+        mark_pipeline_run_success(
+            run_id=run_id,
+            finished_at=datetime.now(timezone.utc),
+            rows_extracted=0,
+            rows_inserted=0,
+            rows_updated=0,
+            rows_rejected=0,
+        )
+
     except Exception as error:
         if run_id is not None:
             mark_pipeline_run_failed(
@@ -135,6 +172,7 @@ def main() -> None:
                 error_message=str(error),
                 rows_extracted=rows_extracted,
                 rows_inserted=rows_inserted,
+                rows_updated= rows_updated,
                 rows_rejected=rows_rejected,
             )
         raise
@@ -148,6 +186,7 @@ def main() -> None:
             finished_at=datetime.now(timezone.utc),
             rows_extracted=rows_extracted,
             rows_inserted=rows_inserted,
+            rows_updated= rows_updated,
             rows_rejected=rows_rejected,
         )
 
