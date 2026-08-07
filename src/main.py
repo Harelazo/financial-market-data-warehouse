@@ -1,7 +1,7 @@
 # Run with:         python -m src.main
 
 # source .venv/bin/activate
-
+# docker compose exec database psql -U harry -d financial_market_db
 
 from datetime import datetime, timezone, date
 from src.api_client import (
@@ -29,6 +29,7 @@ from src.database import(
     mark_pipeline_run_failed,
     save_pipeline_state,
     get_latest_market_price_date,
+    load_market_price_warehouse_records,
 )
 from src.incremental import(
     build_extraction_plan,
@@ -126,6 +127,8 @@ def main() -> None:
 
         print(f"Market-price records inserted: {rows_inserted}")
         print(f"Market-price records updated: {rows_updated}")
+        
+        load_market_price_warehouse_records(records)
 
         latest_stored_date = get_latest_market_price_date(
             source_name=records[0].source_name,

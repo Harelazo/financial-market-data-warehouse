@@ -6,148 +6,55 @@ Financial Market Data Warehouse
 
 Project Purpose
 
-Build a production-style Data Engineering pipeline that retrieves real financial-market data from an external API, preserves original responses, transforms and validates observations, loads data into PostgreSQL, tracks operational execution and progress, and later builds an analytical warehouse.
+Build a production-style Data Engineering pipeline that retrieves real financial-market data from an external API, preserves original responses, transforms and validates observations, loads data incrementally into PostgreSQL, tracks operational execution and progress, and exposes the data through an analytical warehouse.
 
 The project demonstrates:
 
-External API ingestion
-→ raw-data preservation
-→ replayability
-→ typed transformation
-→ explicit validation
-→ PostgreSQL staging
-→ pipeline run history
-→ pipeline state tracking
-→ watermark-based incremental extraction
-→ overlap windows
-→ incremental upserts
-→ correction handling
-→ idempotent execution
-→ warehouse modeling
-→ analytical SQL
-→ automated testing
-→ Docker
-→ scheduling
-→ professional documentation
+External API ingestion→ raw-data preservation→ replayability→ typed transformation→ explicit validation→ PostgreSQL staging→ pipeline run history→ pipeline state tracking→ watermark-based incremental extraction→ overlap windows→ incremental upserts→ correction handling→ idempotent execution→ warehouse modeling→ fact and dimension loading→ PostgreSQL integration testing→ analytical SQL→ automated testing→ Docker→ scheduling→ professional documentation
 
 The project focuses on transferable Data Engineering concepts rather than repeating the previous:
 
-CSV
-→ Pandas
-→ SQLite
-→ reports
+CSV→ Pandas→ SQLite→ reports
 
 Current Status
 
 Completed:
 
-Sprint 1 — Feasibility, API Fundamentals, and Project Definition
-Sprint 2 — Repository Setup and Configuration
-Sprint 3 — API Client
-Sprint 4 — Raw Data Layer
-Sprint 5 — Transformation and Normalization
-Sprint 6 — Validation
-Sprint 7 — PostgreSQL Fundamentals and Docker Database
-Sprint 8 — Staging Schema and Initial Load
-Sprint 9 — Pipeline Run History and State
-Sprint 10 — Incremental Extraction
-Sprint 11 — Incremental Upserts and Correction Handling
+Sprint 1 — Feasibility, API Fundamentals, and Project DefinitionSprint 2 — Repository Setup and ConfigurationSprint 3 — API ClientSprint 4 — Raw Data LayerSprint 5 — Transformation and NormalizationSprint 6 — ValidationSprint 7 — PostgreSQL Fundamentals and Docker DatabaseSprint 8 — Staging Schema and Initial LoadSprint 9 — Pipeline Run History and StateSprint 10 — Incremental ExtractionSprint 11 — Incremental Upserts and Correction HandlingSprint 12 — Warehouse Modeling
 
 Next:
 
-Sprint 12 — Warehouse Modeling
+Sprint 13 — Analytical SQL
 
-Implemented in Sprint 11:
+Implemented in Sprint 12:
 
-PostgreSQL INSERT ... ON CONFLICT ... DO UPDATE
-composite conflict target using the staging business key
-EXCLUDED values for provider corrections
-idempotent repeated loading
-no-op handling for unchanged overlapping rows
-inserted-versus-updated counters
-rows_updated in pipeline_run
-isolated PostgreSQL test database
-integration tests for insert, idempotency and correction updates
+warehouse grain designdim_exchangedim_assetdim_datefact_daily_market_pricesurrogate keysdimension get-or-create loadingfact upsert loadingwarehouse orchestrationmain.py warehouse integrationwarehouse idempotencywarehouse correction handlingwarehouse JOIN verificationfocused PostgreSQL warehouse integration tests
 
 Not started:
 
-warehouse grain design
-fact and dimension tables
-surrogate keys
-warehouse loading
-analytical SQL
-multi-asset coordination
-full transaction redesign
-concurrency improvements
+Sprint 13 analytical SQLmulti-asset coordinationfull transaction redesignconcurrency improvementsautomated schedulingcloud deployment
 
 Current High-Level Architecture
 
-Twelve Data API
-        ↓
-src/api_client.py
-        ↓
-validated raw dictionary
-        ↓
-src/raw_storage.py
-        ↓
-immutable raw JSON + metadata sidecar
-        ↓
-replayable Python dictionary
-        ↓
-src/transform.py
-        ↓
-list[MarketPriceRecord]
-        ↓
-src/validate.py
-        ↓
-list[MarketDataValidationIssue]
-        ↓
-src/database.py
-        ↓
-PostgreSQL 18 through Docker Compose
-        ↓
-market_data.daily_prices
-    → incremental upsert
-    → duplicate prevention
-    → correction handling
-market_data.pipeline_run
-    → extracted / inserted / updated / rejected counters
-market_data.pipeline_state
-    → confirmed watermark
+Twelve Data API↓src/api_client.py↓validated raw dictionary↓src/raw_storage.py↓immutable raw JSON + metadata sidecar↓replayable Python dictionary↓src/transform.py↓list[MarketPriceRecord]↓src/validate.py↓list[MarketDataValidationIssue]↓PostgreSQL stagingmarket_data.daily_prices↓incremental upsert↓warehouse dimension loading↓market_data.dim_exchangemarket_data.dim_assetmarket_data.dim_date↓warehouse fact upsert↓market_data.fact_daily_market_price↓pipeline state update↓pipeline run completion
 
-Incremental extraction and loading control:
+Operational Tables
 
-market_data.pipeline_state
-        ↓
-last_successful_date watermark
-        ↓
-src/incremental.py
-        ↓
-ExtractionPlan
-        ↓
-start_date + end_date + overlap window
-        ↓
-Twelve Data API request
-        ↓
-validated MarketPriceRecord batch
-        ↓
-PostgreSQL upsert
-        ↓
-new rows inserted
-corrected rows updated
-unchanged rows ignored
-        ↓
-latest confirmed stored date
-        ↓
-pipeline_state update
+market_data.daily_prices→ normalized staging data→ incremental upsert→ duplicate prevention→ provider correction handling
 
-Next architecture phase:
+market_data.pipeline_run→ one row per pipeline execution→ extracted / inserted / updated / rejected counters→ success / failure history
 
-PostgreSQL staging
-→ warehouse dimensions and fact table
-→ repeatable warehouse loading
-→ analytical SQL
-→ reports and portfolio outputs
+market_data.pipeline_state→ one row per source + symbol + interval→ confirmed watermark
+
+Warehouse Tables
+
+market_data.dim_exchange→ one row per exchange
+
+market_data.dim_asset→ one row per source + symbol + exchange
+
+market_data.dim_date→ one row per calendar date
+
+market_data.fact_daily_market_price→ one row per asset per trading date
 
 Current Entry Point
 
@@ -157,9 +64,7 @@ python -m src.main
 
 Current configured stream:
 
-source_name = twelve_data
-symbol = AAPL
-interval = 1day
+source_name = twelve_datasymbol = AAPLinterval = 1day
 
 Current historical full-load start date:
 
@@ -173,78 +78,45 @@ Current Pipeline Flow
 
 Bootstrap Flow
 
-define symbol and interval
-→ check PostgreSQL connection
-→ initialize schema and required tables
+define symbol and interval→ check PostgreSQL connection→ initialize schema and all required operational / staging / warehouse tables
 
 Initialization happens before start_pipeline_run().
 
-This supports execution against a fresh PostgreSQL database where the operational tables may not exist yet.
+This supports execution against a fresh PostgreSQL database where required tables may not exist yet.
 
 A bootstrap failure before a run_id exists cannot be recorded in pipeline_run.
 
 Extraction Planning Flow
 
-read pipeline_state for source + symbol + interval
-→ receive PipelineState or None
-→ extract last_successful_date
-→ build ExtractionPlan
-→ choose full or incremental path
-→ calculate requested start and end dates
+read pipeline_state for source + symbol + interval→ receive PipelineState or None→ extract last_successful_date→ build ExtractionPlan→ choose full or incremental path→ calculate requested start and end dates
 
 Tracked Pipeline Flow
 
-create pipeline_run with status = running
-→ receive generated run_id
-→ inspect ExtractionPlan
+create pipeline_run with status = running→ receive generated run_id→ inspect ExtractionPlan
 
-When no date range is required:
+No-Work Path
+
+When:
 
 should_extract = False
-→ do not call API
-→ mark pipeline_run success
-→ record zero counters
-→ do not advance pipeline_state
-→ finish
 
-When a request range exists:
+the pipeline:
 
-should_extract = True
-→ request calculated API date range
+does not call the API→ marks pipeline_run success→ records zero counters→ does not advance pipeline_state→ finishes
 
-When the provider returns no observations:
+No-Data Path
 
-TwelveDataNoDataError
-→ mark pipeline_run success
-→ record zero counters
-→ do not create raw files
-→ do not transform or validate
-→ do not advance pipeline_state
+When a valid request range exists but Twelve Data has no observations:
 
-When observations are available:
+TwelveDataNoDataError→ mark pipeline_run success→ counters remain zero→ do not create raw files→ do not transform→ do not validate→ do not load staging→ do not load warehouse→ do not advance pipeline_state
 
-request Twelve Data
-→ record rows_extracted
-→ save immutable raw JSON
-→ save metadata sidecar
-→ replay raw response
-→ transform observations into typed records
-→ validate records
-→ record rows_rejected
-→ fail if validation issues exist
-→ load staging data or deliberately skip current temporary load
-→ query latest stored price_date
-→ save pipeline_state
-→ mark pipeline_run success
+Data-Bearing Path
+
+request Twelve Data→ record rows_extracted→ save immutable raw JSON→ save metadata sidecar→ replay raw response→ transform observations into MarketPriceRecord objects→ validate records→ record rows_rejected→ fail if validation issues exist→ upsert staging daily_prices→ collect rows_inserted and rows_updated→ load warehouse dimensions and facts→ query latest confirmed staging price_date→ save pipeline_state→ mark pipeline_run success
 
 Failure Flow
 
-critical exception after run creation
-→ mark same pipeline_run failed
-→ preserve current counters
-→ store concise error message
-→ do not advance pipeline_state
-→ re-raise original exception
+critical exception after run creation→ mark same pipeline_run failed→ preserve current counters→ store concise error message→ do not advance pipeline_state→ re-raise original exception
 
 Data Source
 
@@ -262,20 +134,11 @@ Current interval:
 
 Verified account limits:
 
-8 API credits per minute
-800 API credits per day
+8 API credits per minute800 API credits per day
 
 Approved initial assets:
 
-AAPL
-MSFT
-NVDA
-AMZN
-GOOGL
-META
-JPM
-SPY
-QQQ
+AAPLMSFTNVDAAMZNGOOGLMETAJPMSPYQQQ
 
 The pipeline currently processes only:
 
@@ -297,37 +160,21 @@ get_twelve_data_api_key() -> str
 
 Behavior:
 
-load local environment
-→ read required API key
-→ fail clearly when missing
-→ never print or commit the secret
+load local environment→ read required API key→ fail clearly when missing→ never print or commit the secret
 
 PostgreSQL
 
 Required environment variables:
 
-POSTGRES_HOST
-POSTGRES_PORT
-POSTGRES_DB
-POSTGRES_USER
-POSTGRES_PASSWORD
+POSTGRES_HOSTPOSTGRES_PORTPOSTGRES_DBPOSTGRES_USERPOSTGRES_PASSWORD
 
 Current non-secret values:
 
-POSTGRES_HOST=localhost
-POSTGRES_PORT=5432
-POSTGRES_DB=financial_market_db
-POSTGRES_USER=harry
+POSTGRES_HOST=localhostPOSTGRES_PORT=5432POSTGRES_DB=financial_market_dbPOSTGRES_USER=harry
 
 Settings contract:
 
-@dataclass(frozen=True)
-class PostgresSettings:
-    host: str
-    port: int
-    dbname: str
-    user: str
-    password: str
+@dataclass(frozen=True)class PostgresSettings:host: strport: intdbname: struser: strpassword: str
 
 Configuration function:
 
@@ -337,25 +184,23 @@ Docker and PostgreSQL
 
 Current Docker service:
 
-service: database
-image: postgres:18
-container port: 5432
-host port: 5432
-named volume: postgres_data
-health check: pg_isready
+service: databaseimage: postgres:18container port: 5432host port: 5432named volume: postgres_datahealth check: pg_isready
 
 Current platform:
 
-Apple Silicon
-aarch64
+Apple Siliconaarch64
 
 Start PostgreSQL:
 
 docker compose up -d
 
-Open PostgreSQL:
+Open development PostgreSQL:
 
 docker compose exec database psql -U harry -d financial_market_db
+
+Open test PostgreSQL:
+
+docker compose exec database psql -U harry -d financial_market_test_db
 
 Important warning:
 
@@ -371,19 +216,11 @@ src/api_client.py
 
 Main function:
 
-request_time_series(
-    symbol: str,
-    interval: str,
-    start_date: date,
-    end_date: date,
-) -> dict
-
-The API request now receives an explicit calculated date range.
+request_time_series(symbol: str,interval: str,start_date: date,end_date: date,) -> dict
 
 Date parameters are converted with:
 
-start_date.isoformat()
-end_date.isoformat()
+start_date.isoformat()end_date.isoformat()
 
 Resulting format:
 
@@ -391,59 +228,25 @@ YYYY-MM-DD
 
 Current query parameters include:
 
-symbol
-interval
-start_date
-end_date
-apikey
+symbolintervalstart_dateend_dateapikey
 
 Implemented error classes:
 
-TwelveDataAPIError
-TwelveDataConnectionError
-TwelveDataHTTPError
-TwelveDataNoDataError
-
-Connection Failures
+TwelveDataAPIErrorTwelveDataConnectionErrorTwelveDataHTTPErrorTwelveDataNoDataError
 
 Timeout:
 
-requests.exceptions.Timeout
-→ TwelveDataConnectionError
+requests.exceptions.Timeout→ TwelveDataConnectionError
 
 Connection failure:
 
-requests.exceptions.ConnectionError
-→ TwelveDataConnectionError
+requests.exceptions.ConnectionError→ TwelveDataConnectionError
 
-HTTP Failures
+HTTP error responses preserve provider error details when possible.
 
-HTTP error responses are inspected for provider JSON messages.
-
-Instead of only reporting:
-
-Twelve Data returned HTTP 400
-
-the API client preserves the provider’s detailed error message when available.
-
-No-Data Response
-
-Provider message:
-
-No data is available on the specified dates.
-Try setting different start/end dates.
-
-is converted into:
+A valid request range with no observations is converted into:
 
 TwelveDataNoDataError
-
-This separates:
-
-valid range with no observations
-
-from:
-
-unexpected API or pipeline failure
 
 Raw Data Layer
 
@@ -453,15 +256,7 @@ src/raw_storage.py
 
 Implemented:
 
-save_raw_response()
-validate_filename_component()
-build_raw_filename()
-build_raw_file_path()
-store_raw_response()
-load_raw_response()
-build_raw_metadata()
-build_raw_metadata_path()
-store_raw_metadata()
+save_raw_response()validate_filename_component()build_raw_filename()build_raw_file_path()store_raw_response()load_raw_response()build_raw_metadata()build_raw_metadata_path()store_raw_metadata()
 
 Raw storage path:
 
@@ -469,8 +264,7 @@ data/raw/YYYY/MM/DD/
 
 Each successful response creates:
 
-<symbol>_<interval>_<timestamp>.json
-<symbol>_<interval>_<timestamp>.metadata.json
+<symbol><interval><timestamp>.json<symbol><interval><timestamp>.metadata.json
 
 Current filename timestamp:
 
@@ -478,29 +272,17 @@ timezone-aware UTC
 
 Atomic write behavior:
 
-create temporary .tmp file
-→ complete JSON serialization
-→ replace final path
+create temporary .tmp file→ complete JSON serialization→ replace final path
 
 Existing final files are not silently overwritten.
 
 Metadata sidecar fields:
 
-source
-endpoint
-symbol
-interval
-captured_at
-raw_file_path
+sourceendpointsymbolintervalcaptured_atraw_file_path
 
 Raw storage provides:
 
-auditability
-debugging
-replayability
-reprocessing without another API request
-protection against transformation bugs
-visibility into provider schema changes
+auditabilitydebuggingreplayabilityreprocessing without another API requestprotection against transformation bugsvisibility into provider schema changes
 
 A no-data API response does not create a raw file.
 
@@ -512,44 +294,23 @@ src/transform.py
 
 Typed record:
 
-@dataclass
-class MarketPriceRecord:
-    source_name: str
-    symbol: str
-    interval: str
-    currency: str
-    exchange: str
-    price_date: date
-    open_price: Decimal
-    high_price: Decimal
-    low_price: Decimal
-    close_price: Decimal
-    volume: int
-    captured_at: datetime
-    raw_file_path: str
+@dataclassclass MarketPriceRecord:source_name: strsymbol: strinterval: strcurrency: strexchange: strprice_date: dateopen_price: Decimalhigh_price: Decimallow_price: Decimalclose_price: Decimalvolume: intcaptured_at: datetimeraw_file_path: str
 
 Implemented:
 
-parse_price_date()
-parse_price()
-parse_volume()
-parse_captured_at()
-transform_observation()
-transform_time_series_response()
+parse_price_date()parse_price()parse_volume()parse_captured_at()transform_observation()transform_time_series_response()
 
 Transformation flow:
 
 provider metadata
-+ raw observation
-+ ingestion metadata
-→ one typed MarketPriceRecord
+
+raw observation
+
+ingestion metadata→ one typed MarketPriceRecord
 
 Conversion contract:
 
-date string        → datetime.date
-price strings      → Decimal
-volume string      → int
-captured_at string → timezone-aware datetime
+date string        → datetime.dateprice strings      → Decimalvolume string      → intcaptured_at string → timezone-aware datetime
 
 Every transformed record preserves lineage to its raw source file.
 
@@ -567,36 +328,15 @@ src/validate.py
 
 Validation issue:
 
-@dataclass
-class MarketDataValidationIssue:
-    symbol: str
-    price_date: date
-    field_name: str
-    issue: str
+@dataclassclass MarketDataValidationIssue:symbol: strprice_date: datefield_name: strissue: str
 
 Implemented:
 
-check_negative_prices()
-check_negative_volume()
-check_ohlc_relationships()
-check_future_date()
-check_duplicate_records()
-validate_market_price_record()
-validate_market_price_records()
+check_negative_prices()check_negative_volume()check_ohlc_relationships()check_future_date()check_duplicate_records()validate_market_price_record()validate_market_price_records()
 
 Record-level checks:
 
-negative open price
-negative high price
-negative low price
-negative close price
-negative volume
-high below low
-high below open
-high below close
-low above open
-low above close
-future price date
+negative open pricenegative high pricenegative low pricenegative close pricenegative volumehigh below lowhigh below openhigh below closelow above openlow above closefuture price date
 
 Collection-level check:
 
@@ -606,7 +346,7 @@ Current validation duplicate key:
 
 symbol + price_date
 
-Current PostgreSQL business key is stronger:
+Current PostgreSQL staging business key is stronger:
 
 source_name + symbol + interval + price_date
 
@@ -614,8 +354,7 @@ This difference may be reviewed later.
 
 Current rows_rejected behavior:
 
-counts validation issues
-not unique rejected records
+counts validation issuesnot unique rejected records
 
 One record may produce multiple issues.
 
@@ -627,18 +366,11 @@ src/database.py
 
 Implemented:
 
-create_connection() -> psycopg.Connection
-check_database_connection() -> bool
+create_connection() -> psycopg.Connectioncheck_database_connection() -> bool
 
 Health-check flow:
 
-open connection
-→ execute SELECT 1
-→ fetch one row
-→ verify value equals 1
-→ close cursor and connection
-
-The health check proves PostgreSQL can execute and return SQL.
+open connection→ execute SELECT 1→ fetch one row→ verify value equals 1→ close cursor and connection
 
 Database Initialization
 
@@ -648,17 +380,17 @@ initialize_database() -> None
 
 Current initialization order:
 
-CREATE SCHEMA IF NOT EXISTS market_data
-→ create_market_prices_table()
-→ create_pipeline_run_table()
-→ create_pipeline_state_table()
+CREATE SCHEMA IF NOT EXISTS market_data→ create_market_prices_table()→ create_pipeline_run_table()→ create_pipeline_state_table()→ create_exchange_dimension_table()→ create_date_dimension_table()→ create_asset_dimension_table()→ create_daily_market_price_fact_table()
 
-Creation order matters because:
+Foreign-key order matters.
 
-pipeline_state.last_successful_run_id
-→ references pipeline_run.run_id
+pipeline_state references pipeline_run.
 
-Initialization statements execute inside one PostgreSQL transaction.
+dim_asset references dim_exchange.
+
+fact_daily_market_price references dim_asset and dim_date.
+
+Initialization statements inside initialize_database() run through one connection.
 
 Staging Table
 
@@ -666,60 +398,41 @@ Table:
 
 market_data.daily_prices
 
-Table grain:
+Grain:
 
-one market-price observation
-per source_name
-per symbol
-per interval
-per price_date
+one market-price observationper source_nameper symbolper intervalper price_date
 
 Columns:
 
-price_id      BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY
-source_name   TEXT NOT NULL
-symbol        TEXT NOT NULL
-interval      TEXT NOT NULL
-currency      TEXT NOT NULL
-exchange      TEXT NOT NULL
-price_date    DATE NOT NULL
-open_price    NUMERIC NOT NULL
-high_price    NUMERIC NOT NULL
-low_price     NUMERIC NOT NULL
-close_price   NUMERIC NOT NULL
-volume        BIGINT NOT NULL
-captured_at   TIMESTAMPTZ NOT NULL
-raw_file_path TEXT NOT NULL
+price_id      BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEYsource_name   TEXT NOT NULLsymbol        TEXT NOT NULLinterval      TEXT NOT NULLcurrency      TEXT NOT NULLexchange      TEXT NOT NULLprice_date    DATE NOT NULLopen_price    NUMERIC NOT NULLhigh_price    NUMERIC NOT NULLlow_price     NUMERIC NOT NULLclose_price   NUMERIC NOT NULLvolume        BIGINT NOT NULLcaptured_at   TIMESTAMPTZ NOT NULLraw_file_path TEXT NOT NULL
 
 Business key:
 
 source_name
-+ symbol
-+ interval
-+ price_date
+
+symbol
+
+interval
+
+price_date
 
 Constraint:
 
-CONSTRAINT uq_daily_prices_business_key UNIQUE (
-    source_name,
-    symbol,
-    interval,
-    price_date
-)
+CONSTRAINT uq_daily_prices_business_key UNIQUE (source_name,symbol,interval,price_date)
 
 The unique constraint is both:
 
 a database integrity rule
+
 and
-the conflict target for incremental upserts
+
+the conflict target for incremental upserts.
 
 Incremental Upsert Loading
 
 Function:
 
-load_market_price_records(
-    records: list[MarketPriceRecord],
-) -> tuple[int, int]
+load_market_price_records(records: list[MarketPriceRecord],) -> tuple[int, int]
 
 Return contract:
 
@@ -727,88 +440,41 @@ Return contract:
 
 Empty input:
 
-[]
-→ (0, 0)
-→ no database connection is opened
-
-Current SQL strategy:
-
-INSERT INTO market_data.daily_prices AS existing (...)
-VALUES (...)
-ON CONFLICT (
-    source_name,
-    symbol,
-    interval,
-    price_date
-)
-DO UPDATE
-SET
-    currency = EXCLUDED.currency,
-    exchange = EXCLUDED.exchange,
-    open_price = EXCLUDED.open_price,
-    high_price = EXCLUDED.high_price,
-    low_price = EXCLUDED.low_price,
-    close_price = EXCLUDED.close_price,
-    volume = EXCLUDED.volume,
-    captured_at = EXCLUDED.captured_at,
-    raw_file_path = EXCLUDED.raw_file_path
-WHERE
-    existing.currency IS DISTINCT FROM EXCLUDED.currency
-    OR existing.exchange IS DISTINCT FROM EXCLUDED.exchange
-    OR existing.open_price IS DISTINCT FROM EXCLUDED.open_price
-    OR existing.high_price IS DISTINCT FROM EXCLUDED.high_price
-    OR existing.low_price IS DISTINCT FROM EXCLUDED.low_price
-    OR existing.close_price IS DISTINCT FROM EXCLUDED.close_price
-    OR existing.volume IS DISTINCT FROM EXCLUDED.volume
-RETURNING
-    old.price_id IS NULL AS was_inserted,
-    old.price_id IS NOT NULL AS was_updated;
+[]→ (0, 0)→ no database connection is opened
 
 Operational behavior:
 
-new business key
-→ INSERT
-→ rows_inserted += 1
+new business key→ INSERT→ rows_inserted += 1
 
-existing business key with changed business values
-→ UPDATE
-→ rows_updated += 1
-→ captured_at and raw_file_path move to the correcting raw source
+existing business key with changed business values→ UPDATE→ rows_updated += 1→ captured_at and raw_file_path move to the correcting raw source
 
-existing business key with identical business values
-→ no INSERT
-→ no UPDATE
-→ no RETURNING row
-→ counters remain unchanged
+existing business key with identical business values→ no INSERT→ no UPDATE→ no counter increment
 
-The WHERE ... IS DISTINCT FROM condition prevents every overlap conflict from being counted as a provider correction.
+Business-value change detection uses:
 
-Lineage fields do not determine whether a correction occurred:
+currencyexchangeopen_pricehigh_pricelow_priceclose_pricevolume
 
-captured_at
-raw_file_path
+Lineage fields deliberately excluded from change detection:
 
-They naturally change on every extraction, so including them in the difference condition would turn every repeated overlap row into an update.
+captured_atraw_file_path
 
-Loading uses:
+The loader uses PostgreSQL:
 
-cursor.executemany(
-    insert_query,
-    values,
-    returning=True,
-)
+INSERT ... ON CONFLICT ... DO UPDATE
 
-The function iterates through:
+with:
+
+IS DISTINCT FROM
+
+and PostgreSQL 18 RETURNING old-row visibility.
+
+Batch execution uses:
+
+cursor.executemany(..., returning=True)
+
+and iterates over:
 
 cursor.results()
-
-because each executemany() execution has its own result set.
-
-The previous global guard:
-
-market_prices_exist()
-
-is no longer used by main.py to skip loading. Incremental batches are now always passed to the idempotent upsert loader after successful validation.
 
 Pipeline Run History
 
@@ -828,105 +494,31 @@ creates one run row.
 
 Columns:
 
-run_id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY
-started_at        TIMESTAMPTZ NOT NULL
-finished_at       TIMESTAMPTZ
-status            TEXT NOT NULL
-run_type          TEXT NOT NULL
-requested_assets  TEXT[] NOT NULL
-rows_extracted    INTEGER NOT NULL DEFAULT 0
-rows_inserted     INTEGER NOT NULL DEFAULT 0
-rows_updated      INTEGER NOT NULL DEFAULT 0
-rows_rejected     INTEGER NOT NULL DEFAULT 0
-error_message     TEXT
+run_id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEYstarted_at        TIMESTAMPTZ NOT NULLfinished_at       TIMESTAMPTZstatus            TEXT NOT NULLrun_type          TEXT NOT NULLrequested_assets  TEXT[] NOT NULLrows_extracted    INTEGER NOT NULL DEFAULT 0rows_inserted     INTEGER NOT NULL DEFAULT 0rows_updated      INTEGER NOT NULL DEFAULT 0rows_rejected     INTEGER NOT NULL DEFAULT 0error_message     TEXT
 
 Allowed statuses:
 
-running
-success
-failed
+runningsuccessfailed
 
 Implemented:
 
-create_pipeline_run_table()
-start_pipeline_run()
-mark_pipeline_run_success()
-mark_pipeline_run_failed()
+create_pipeline_run_table()start_pipeline_run()mark_pipeline_run_success()mark_pipeline_run_failed()
 
-Lifecycle:
+Counter semantics:
 
-pipeline starts
-→ insert status = running
-→ PostgreSQL generates run_id
-→ return run_id
-→ execute pipeline
-→ update same row to success or failed
+rows_extracted→ observations received from Twelve Data
 
-Schema Evolution for rows_updated
+rows_inserted→ new business keys inserted into daily_prices
 
-Fresh databases create pipeline_run with rows_updated directly.
+rows_updated→ existing staging business keys whose business values actually changed
 
-Existing databases are upgraded during initialization using:
+rows_rejected→ validation issues found
 
-ALTER TABLE market_data.pipeline_run
-ADD COLUMN IF NOT EXISTS rows_updated
-    INTEGER NOT NULL DEFAULT 0;
+Important:
 
-This keeps initialization repeatable for both new and existing local databases.
+rows_inserted and rows_updated currently describe staging daily_prices only.
 
-Counter Semantics
-
-rows_extracted
-→ observations received from Twelve Data
-
-rows_inserted
-→ new business keys inserted into daily_prices
-
-rows_updated
-→ existing business keys whose business values actually changed
-
-rows_rejected
-→ validation issues found
-
-Unchanged overlapping records are intentionally counted as neither inserted nor updated.
-
-Successful No-Work Run
-
-status = success
-run_type = incremental
-rows_extracted = 0
-rows_inserted = 0
-rows_updated = 0
-rows_rejected = 0
-
-Successful No-Data Run
-
-request range exists
-→ provider returns no observations
-→ status = success
-→ all counters remain 0
-
-Successful Data-Bearing Run
-
-Example mixed batch:
-
-one new observation
-one corrected observation
-one unchanged overlap observation
-
-Expected counters:
-
-rows_extracted = 3
-rows_inserted = 1
-rows_updated = 1
-rows_rejected = 0
-
-Known limitation:
-
-unexpected process termination after run creation
-may leave status = running and finished_at = NULL
-
-No heartbeat or stale-run recovery exists yet.
+Warehouse-specific counters were deliberately not added in Sprint 12.
 
 Pipeline State
 
@@ -936,136 +528,45 @@ market_data.pipeline_state
 
 Purpose:
 
-store the current confirmed processing checkpoint
-for each independent data stream
+store the current confirmed processing checkpointfor each independent data stream
 
 Grain:
 
 one row per source_name + symbol + interval
 
-Examples:
-
-twelve_data + AAPL + 1day
-twelve_data + AAPL + 1h
-twelve_data + MSFT + 1day
-another_provider + AAPL + 1day
-
 Columns:
 
-source_name
-symbol
-interval
-last_successful_date
-last_successful_run_id
-updated_at
+source_namesymbolintervallast_successful_datelast_successful_run_idupdated_at
 
 Primary key:
 
 source_name
-+ symbol
-+ interval
+
+symbol
+
+interval
 
 Foreign key:
 
-last_successful_run_id
-→ market_data.pipeline_run(run_id)
+last_successful_run_id→ market_data.pipeline_run(run_id)
 
 Typed snapshot:
 
-@dataclass(frozen=True)
-class PipelineState:
-    last_successful_date: date
-    last_successful_run_id: int
-    updated_at: datetime
+@dataclass(frozen=True)class PipelineState:last_successful_date: datelast_successful_run_id: intupdated_at: datetime
 
 Implemented:
 
-create_pipeline_state_table()
-get_pipeline_state()
-insert_pipeline_state()
-update_pipeline_state()
-save_pipeline_state()
-get_latest_market_price_date()
-
-Read behavior:
-
-matching state exists
-→ return PipelineState
-
-matching state missing
-→ return None
-
-A missing state row means:
-
-no successful checkpoint currently exists
-for that source + symbol + interval
-
-It is not automatically an error.
-
-Save behavior:
-
-state missing
-→ insert first checkpoint
-
-state exists
-→ update current checkpoint
-
-Backward protection:
-
-existing checkpoint <= proposed checkpoint
-→ update allowed
-
-existing checkpoint > proposed checkpoint
-→ update rejected
-
-Pipeline state uses:
-
-SELECT MAX(price_date)
-FROM market_data.daily_prices
-WHERE source_name = %s
-  AND symbol = %s
-  AND interval = %s;
-
-The checkpoint is not based only on the newest date returned by the API.
-
-It is based on the latest matching date confirmed in PostgreSQL.
+create_pipeline_state_table()get_pipeline_state()insert_pipeline_state()update_pipeline_state()save_pipeline_state()get_latest_market_price_date()
 
 Core invariant:
 
-pipeline_state must never claim progress
-that PostgreSQL has not successfully stored
+pipeline_state must never claim progressthat PostgreSQL has not successfully stored
+
+The checkpoint currently comes from:
+
+SELECT MAX(price_date)FROM market_data.daily_pricesWHERE source_name = %sAND symbol = %sAND interval = %s;
 
 A no-work or no-data run does not advance pipeline state.
-
-Pipeline Run vs Pipeline State
-
-pipeline_run
-→ execution history
-
-pipeline_state
-→ current confirmed progress
-
-pipeline_run grain:
-
-one row per top-level execution
-
-pipeline_state grain:
-
-one row per source + symbol + interval
-
-pipeline_run is historical and append-oriented.
-
-pipeline_state is current and update-oriented.
-
-A failed run:
-
-is recorded in pipeline_run
-does not advance pipeline_state
-
-A successful no-data run:
-
-is recorded in pipeline_run
-does not advance pipeline_state
 
 Incremental Extraction Module
 
@@ -1073,368 +574,453 @@ File:
 
 src/incremental.py
 
-Implemented typed plan:
+Typed plan:
 
-@dataclass(frozen=True)
-class ExtractionPlan:
-    load_type: str
-    start_date: date
-    end_date: date
-    should_extract: bool
+@dataclass(frozen=True)class ExtractionPlan:load_type: strstart_date: dateend_date: dateshould_extract: bool
 
 Implemented:
 
-build_extraction_plan(
-    last_successful_date: date | None,
-    full_load_start_date: date,
-    end_date: date,
-    overlap_days: int,
-) -> ExtractionPlan
+build_extraction_plan(last_successful_date: date | None,full_load_start_date: date,end_date: date,overlap_days: int,) -> ExtractionPlan
 
-Full-Load Path
+Full-load path:
 
-last_successful_date is None
-→ load_type = full
-→ start_date = full_load_start_date
+last_successful_date is None→ load_type = full→ start_date = full_load_start_date
 
-Missing state means no trusted watermark exists.
+Incremental path without overlap:
 
-Incremental Path Without Overlap
+state existsoverlap_days = 0→ start_date = last_successful_date + 1 day
 
-state exists
-overlap_days = 0
-→ start_date = last_successful_date + 1 day
+Incremental path with overlap:
 
-This requests only dates after the confirmed watermark.
-
-Incremental Path With Overlap
-
-state exists
-overlap_days > 0
-→ start_date = last_successful_date - overlap_days
-
-This deliberately re-requests recent stored dates.
+state existsoverlap_days > 0→ start_date = last_successful_date - overlap_days
 
 Example:
 
-last_successful_date = 2026-08-04
-overlap_days = 3
-→ start_date = 2026-08-01
+last_successful_date = 2026-08-04overlap_days = 3→ start_date = 2026-08-01
 
-No-Work Planning
+No-work planning:
 
-When:
+next required date > end_date→ should_extract = False
 
-next required date > end_date
+Input validation:
 
-the plan returns:
+overlap_days < 0→ ValueError
 
-should_extract = False
+Sprint 10 — Incremental Extraction
 
-This means there is no valid new date range to request.
+Completed and verified:
 
-Input Validation
+watermark-based full/incremental planningdate-range API requestsoverlap windowsno-work behaviorno-data behaviorpipeline_state integration
 
-overlap_days < 0
-→ ValueError
-
-Incremental Extraction Tests
-
-File:
+Automated tests:
 
 tests/test_incremental.py
 
 Tested scenarios:
 
-missing state creates full-load plan
-existing state creates incremental plan
-no-overlap starts after watermark
-overlap starts before watermark
-no new dates creates should_extract = False
-negative overlap raises ValueError
+missing state creates full-load planexisting state creates incremental planno-overlap starts after watermarkoverlap starts before watermarkno new dates creates should_extract = Falsenegative overlap raises ValueError
 
 All tests passed.
 
-Sprint 10 Verification
-
-Watermark Planning
-
-Verified state:
-
-last_successful_date = 2026-08-04
-
-With:
-
-overlap_days = 3
-
-the generated plan was:
-
-load_type = incremental
-start_date = 2026-08-01
-end_date = 2026-08-05
-should_extract = True
-
-Incremental API Request
-
-Twelve Data returned:
-
-2 observations
-
-Verified:
-
-API request succeeded
-raw response saved
-raw replay matched original
-2 records transformed
-0 validation issues
-
-No-Data Run
-
-Verified plan:
-
-load_type = incremental
-start_date = 2026-08-05
-end_date = 2026-08-05
-should_extract = True
-
-Provider response:
-
-No data is available on the specified dates.
-
-Verified run:
-
-run_id = 11
-status = success
-run_type = incremental
-rows_extracted = 0
-rows_inserted = 0
-rows_rejected = 0
-error_message = NULL
-
-Verified state remained:
-
-source_name = twelve_data
-symbol = AAPL
-interval = 1day
-last_successful_date = 2026-08-04
-last_successful_run_id = 2
-
-This proves that no-data runs do not incorrectly advance the watermark.
-
 Sprint 11 — Incremental Upserts and Correction Handling
 
-Concepts Learned
+Concepts learned:
 
-why overlap creates conflicts with existing business keys
-insert-only loading versus idempotent loading
-operational meaning of an upsert
-PostgreSQL conflict detection
-composite conflict targets
-DO NOTHING versus DO UPDATE
-EXCLUDED as the attempted incoming row
-provider correction handling
-no-op conflicts for unchanged data
-inserted-versus-updated counters
+why overlap creates conflicts with existing business keysinsert-only loading versus idempotent loadingPostgreSQL conflict detectioncomposite conflict targetsDO NOTHING versus DO UPDATEEXCLUDEDprovider correction handlingIS DISTINCT FROMno-op conflictsinserted-versus-updated counters
 
-Upsert Invariants
+Upsert invariants:
 
-same business key + same business values
-→ final database state is unchanged
+same business key + same business values→ final database state is unchanged
 
-same business key + corrected business values
-→ existing row is replaced with the corrected values
+same business key + corrected business values→ existing row is updated
 
-new business key
-→ new row is inserted
+new business key→ new row is inserted
 
-repeated loading
-→ no duplicate business rows
-
-Verified Manual Scenarios
-
-new record
-→ (1, 0)
-
-same record loaded again
-→ (0, 0)
-
-corrected record with same business key
-→ (0, 1)
-
-mixed batch: unchanged + corrected + new
-→ (1, 1)
-
-The mixed-batch verification confirmed that executemany(..., returning=True) and cursor.results() aggregate operation counters correctly across several records.
-
-PostgreSQL Integration Test Environment
+repeated loading→ no duplicate business rows
 
 Dedicated test database:
 
 financial_market_test_db
 
-Development database remains:
-
-financial_market_db
-
-pytest uses monkeypatch.setenv() to temporarily set:
-
-POSTGRES_DB=financial_market_test_db
-
-A safety test asks PostgreSQL directly:
-
-SELECT current_database();
-
-and verifies that integration tests are not connected to the development database.
-
-Test fixture behavior:
-
-select test database
-→ initialize schema and tables
-→ delete only source_name = test_provider
-→ run test
-→ delete only source_name = test_provider again
-
-Cleanup is deliberately scoped and does not truncate the whole table.
-
-Pytest import configuration:
-
-pytest.ini
-→ pythonpath = .
-
-This allows both:
-
-pytest
-python -m pytest
-
-to import the src package from the repository root.
-
-Incremental Upsert Integration Tests
-
-File:
+Automated PostgreSQL integration tests:
 
 tests/test_database_upsert.py
 
-Implemented and verified:
+Verified:
 
-test database connection uses financial_market_test_db
-new MarketPriceRecord is inserted and stored correctly
-same record loaded twice is idempotent
-corrected record updates the existing business row
+test database isolationnew record insertidempotent replayprovider correction update
 
-The tests verify both:
+Tests verify both function return values and actual PostgreSQL state.
 
-returned operation counters
-and
-actual PostgreSQL table state
+Sprint 12 — Warehouse Modeling
 
-Insert test:
+Warehouse Model
 
-new record
-→ rows_inserted = 1
-→ rows_updated = 0
-→ one matching database row
+Implemented:
 
-Idempotency test:
+market_data.dim_exchangemarket_data.dim_assetmarket_data.dim_datemarket_data.fact_daily_market_price
 
-first load
-→ (1, 0)
+dim_exchange
 
-second identical load
-→ (0, 0)
+Columns:
 
-final database state
-→ exactly one matching row
+exchange_key BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEYexchange_name TEXT UNIQUE NOT NULL
 
-Correction test:
+Grain:
 
-original record
-→ inserted
+one row per exchange
 
-corrected record with same business key
-→ updated
+Function:
 
-final database state
-→ one row
-→ corrected close_price and volume
-→ corrected raw_file_path
+get_or_create_exchange_key(exchange_name: str,) -> int
 
-These are PostgreSQL integration tests rather than mocked unit tests because the behavior depends on real database features:
+Behavior:
 
-UNIQUE constraint
-ON CONFLICT
-EXCLUDED
-IS DISTINCT FROM
-RETURNING old/new
-executemany result sets
+new exchange→ insert→ return new surrogate key
+
+existing exchange→ return existing surrogate key
+
+Repeated calls return the same exchange_key and do not create duplicates.
+
+dim_asset
+
+Columns:
+
+asset_key BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEYsource_name TEXT NOT NULLsymbol TEXT NOT NULLcurrency TEXT NOT NULLexchange_key BIGINT NOT NULL
+
+Business key:
+
+source_name
+
+symbol
+
+exchange_key
+
+Foreign key:
+
+exchange_key→ market_data.dim_exchange(exchange_key)
+
+Function:
+
+get_or_create_asset_key(source_name: str,symbol: str,currency: str,exchange_key: int,) -> int
+
+Behavior:
+
+new business key→ insert asset→ return new asset_key
+
+existing business key→ update currency from EXCLUDED.currency→ return existing asset_key
+
+The function validates and strips text inputs.
+
+exchange_key must be a positive integer and not a boolean.
+
+dim_date
+
+Columns:
+
+date_key INTEGER PRIMARY KEYfull_date DATE UNIQUE NOT NULLyear INTEGERquarter INTEGERmonth INTEGERday_of_month INTEGERday_of_week INTEGERday_name TEXTis_weekend BOOLEAN
+
+Grain:
+
+one row per calendar date
+
+date_key format:
+
+YYYYMMDD
+
+Example:
+
+2026-08-07→ 20260807
+
+Function:
+
+get_or_create_date_key(full_date: date,) -> int
+
+Calculated fields:
+
+date_keyyearquartermonthday_of_monthday_of_week using isoweekday()day_nameis_weekend
+
+Loading uses:
+
+ON CONFLICT (date_key)DO NOTHING
+
+The calculated date_key is always returned.
+
+Repeated calls do not create duplicate dates.
+
+fact_daily_market_price
+
+Columns:
+
+asset_key BIGINT NOT NULLdate_key INTEGER NOT NULLopen_price NUMERIC NOT NULLhigh_price NUMERIC NOT NULLlow_price NUMERIC NOT NULLclose_price NUMERIC NOT NULLvolume BIGINT NOT NULLcaptured_at TIMESTAMPTZ NOT NULL
+
+Primary key:
+
+asset_key
+
+date_key
+
+Grain:
+
+one row per asset per trading date
+
+Foreign keys:
+
+asset_key→ market_data.dim_asset(asset_key)
+
+date_key→ market_data.dim_date(date_key)
+
+Function:
+
+load_daily_market_price_fact(record: MarketPriceRecord,asset_key: int,date_key: int,) -> None
+
+asset_key and date_key must be positive integers and not booleans.
+
+The fact loader performs:
+
+INSERT ...ON CONFLICT (asset_key, date_key)DO UPDATE
+
+Updated columns:
+
+open_pricehigh_pricelow_priceclose_pricevolumecaptured_at
+
+Change detection uses business measures:
+
+open_pricehigh_pricelow_priceclose_pricevolume
+
+captured_at is deliberately excluded from the change-detection condition.
+
+Therefore:
+
+identical repeated fact→ no database update
+
+same asset + date with corrected market values→ update existing fact row
+
+Warehouse Orchestration Functions
+
+Function:
+
+load_market_price_dimensions(record: MarketPriceRecord,) -> tuple[int, int]
+
+Flow:
+
+record.exchange→ get_or_create_exchange_key()
+
+record.source_name
+
+record.symbol
+
+record.currency
+
+exchange_key→ get_or_create_asset_key()
+
+record.price_date→ get_or_create_date_key()
+
+return:
+
+asset_key, date_key
+
+Function:
+
+load_market_price_warehouse_record(record: MarketPriceRecord,) -> None
+
+Flow:
+
+load dimensions→ receive asset_key and date_key→ load one fact row
+
+Function:
+
+load_market_price_warehouse_records(records: list[MarketPriceRecord],) -> None
+
+Flow:
+
+iterate through MarketPriceRecord batch→ call load_market_price_warehouse_record() for each record
+
+Main Pipeline Warehouse Integration
+
+Current relevant flow:
+
+rows_inserted, rows_updated = load_market_price_records(records)
+
+load_market_price_warehouse_records(records)
+
+Warehouse loading occurs after successful staging upsert and before the pipeline watermark is advanced.
+
+The existing rows_inserted and rows_updated counters still describe only the staging daily_prices upsert.
+
+Warehouse End-to-End Verification
+
+The pipeline was executed successfully with warehouse loading enabled.
+
+Verified repeated execution.
+
+Observed stable counts across an identical repeat:
+
+market_data.dim_exchange→ 1 row
+
+market_data.dim_asset→ 1 row
+
+market_data.dim_date→ 4 rows
+
+market_data.fact_daily_market_price→ 4 rows
+
+This verifies:
+
+no duplicate exchangeno duplicate assetno duplicate datesno duplicate facts
+
+Warehouse JOIN Verification
+
+Verified analytical relationship:
+
+fact_daily_market_priceJOIN dim_assetJOIN dim_exchangeJOIN dim_date
+
+Observed AAPL rows were returned with the expected:
+
+symbolexchange_namefull_dateclose_pricevolume
+
+This proves the warehouse relationships are usable for analytical SQL.
+
+Warehouse Integration Tests
+
+File:
+
+tests/test_warehouse.py
+
+The tests use:
+
+POSTGRES_DB=financial_market_test_db
+
+and initialize the required PostgreSQL schema and tables.
+
+Implemented and passed:
+
+test_get_or_create_exchange_key_is_idempotent
+
+Verifies:
+
+two calls for TEST_EXCHANGE return the same exchange_keyexactly one dim_exchange row exists
+
+test_get_or_create_asset_key_is_idempotent
+
+Verifies:
+
+two calls for the same asset business key return the same asset_keyexactly one dim_asset row exists
+
+test_get_or_create_asset_key_updates_currency
+
+Verifies:
+
+same asset business key→ same asset_key→ currency can be updated
+
+test_get_or_create_date_key_is_idempotent
+
+Verifies:
+
+date(2026, 8, 7)→ date_key 20260807
+
+Repeated calls return the same date_key.
+
+Exactly one date row exists.
+
+Verified stored:
+
+year = 2026month = 8day_of_month = 7
+
+test_load_daily_market_price_fact_inserts_record
+
+Verifies:
+
+one fact row is stored for asset_key + date_key
+
+Stored values include:
+
+open_pricehigh_pricelow_priceclose_pricevolume
+
+test_load_daily_market_price_fact_is_idempotent
+
+Verifies:
+
+loading the same fact twice→ exactly one fact row remains
+
+test_load_daily_market_price_fact_updates_corrected_record
+
+Verifies:
+
+same asset_key + date_key
+
+corrected close_price and volume→ existing fact is updated→ no duplicate fact is created
+
+test_load_market_price_warehouse_record_loads_complete_warehouse_record
+
+Verifies one call to:
+
+load_market_price_warehouse_record(record)
+
+coordinates the full warehouse load.
+
+The test queries:
+
+fact_daily_market_price→ dim_asset→ dim_exchange→ dim_date
+
+and verifies:
+
+symbolexchange_namefull_dateclose_pricevolume
+
+All tests in:
+
+tests/test_warehouse.py
+
+passed.
+
+Sprint 12 Verified Invariants
+
+one exchange is stored once
+
+one asset business key is stored once
+
+one calendar date is stored once
+
+one fact exists per asset per trading date
+
+surrogate keys remain stable across repeated loads
+
+identical fact replay is idempotent
+
+corrected market values update the existing fact
+
+dimension relationships are protected by foreign keys
+
+warehouse orchestration loads dimensions before the fact
+
+the warehouse can be reconstructed through SQL JOINs
+
+warehouse integration tests run against the isolated test database
 
 Current Success Semantics
 
 A normal data-bearing run is successful when:
 
-API request succeeds
-raw response is saved
-metadata sidecar is saved
-raw replay succeeds
-transformation succeeds
-validation returns no issues
-incremental upsert succeeds
-inserted and updated counters are collected
-latest stored database date is found
-pipeline state is saved
-pipeline run is marked success
+API request succeedsraw response is savedmetadata sidecar is savedraw replay succeedstransformation succeedsvalidation returns no issuesstaging upsert succeedswarehouse loading succeedslatest stored staging date is foundpipeline state is savedpipeline run is marked success
 
-Upsert success may contain any valid combination:
+A data-bearing run may legitimately complete with:
 
-new rows inserted
-corrected rows updated
-unchanged overlapping rows ignored
+rows_extracted > 0rows_inserted = 0rows_updated = 0
 
-A data-bearing run can legitimately complete with:
+when every overlap record already exists with identical business values.
 
-rows_extracted > 0
-rows_inserted = 0
-rows_updated = 0
+A no-work run is successful with zero counters.
 
-when every returned overlap row is already stored with identical business values.
-
-A no-work run is successful when:
-
-ExtractionPlan.should_extract = False
-→ no API call is made
-→ pipeline_run is marked success with zero counters
-
-A no-data run is successful when:
-
-request range is valid
-→ provider has no observations
-→ TwelveDataNoDataError is handled
-→ pipeline_run is marked success with zero counters
-
-Pipeline state advances only from the latest date confirmed in PostgreSQL after successful database processing.
+A no-data run is successful with zero counters and does not advance state.
 
 Current Failure Semantics
 
 Critical failures include:
 
-API connection failure
-unexpected HTTP failure
-provider error other than no-data
-raw-storage failure
-raw-replay failure
-transformation failure
-validation issues
-staging load failure
-latest stored date missing
-pipeline-state save failure
-run completion failure
+API connection failureunexpected HTTP failureprovider error other than no-dataraw-storage failureraw-replay failuretransformation failurevalidation issuesstaging load failurewarehouse dimension failurewarehouse fact failurelatest stored date missingpipeline-state save failurerun completion failure
 
 Critical failure behavior:
 
-mark current pipeline_run failed
-→ preserve counters
-→ store error message
-→ do not advance pipeline_state
-→ re-raise exception
+mark current pipeline_run failed→ preserve current counters→ store error message→ do not advance pipeline_state→ re-raise exception
 
 Current Transaction Model
 
@@ -1442,16 +1028,11 @@ Each database function currently owns its own connection and transaction.
 
 Separate transactions may be used for:
 
-staging load
-state read
-state insert or update
-run success update
-run failure update
+staging loaddimension get-or-create operationsfact loadstate readstate insert or updaterun success updaterun failure update
 
 Possible inconsistency:
 
-data load commits
-→ state update fails
+staging / warehouse data commits→ later state update fails
 
 Result:
 
@@ -1461,19 +1042,13 @@ This is inconvenient but safer than:
 
 state ahead of data
 
-A stale checkpoint may cause reprocessing.
+A stale checkpoint may cause safe reprocessing.
 
-An advanced checkpoint with missing data may cause silent skipping.
-
-The architecture intentionally prefers:
-
-state never ahead of confirmed stored data
+An advanced checkpoint with missing data could cause silent skipping.
 
 Future transaction design should likely group:
 
-staging upsert
-→ warehouse updates
-→ pipeline_state update
+staging upsert→ warehouse updates→ pipeline_state update
 
 inside one logical transaction per asset or batch.
 
@@ -1481,14 +1056,11 @@ Raw-file writing remains outside PostgreSQL.
 
 Current Concurrency Limitation
 
-Current state coordinator:
-
 save_pipeline_state()
 
-performs:
+currently performs:
 
-SELECT current state
-→ INSERT or UPDATE
+SELECT current state→ INSERT or UPDATE
 
 These operations are not fully concurrency-safe.
 
@@ -1496,11 +1068,9 @@ Another process could modify state between the read and write.
 
 This remains acceptable for the current single-process development stage.
 
-Concurrency-safe conflict handling belongs to later PostgreSQL work.
-
 Current Known Limitations
 
-1. Single Asset
+Single Asset
 
 The pipeline currently processes only:
 
@@ -1508,108 +1078,111 @@ AAPL
 
 Multi-asset coordination and partial-failure policy are not implemented.
 
-2. Separate Transactions
+Separate Transactions
 
-Data upsert, state updates and run completion do not commit atomically.
+Staging loading, warehouse loading, state updates and run completion do not commit atomically.
 
-A successful data commit followed by a state-update failure may leave data ahead of the watermark and cause safe reprocessing later.
+A successful database commit followed by a later failure can leave stored data ahead of the watermark and cause safe reprocessing.
 
-3. State Read-Then-Write Race
+Warehouse Connection Granularity
+
+Warehouse dimension and fact helper functions currently open their own database connections.
+
+This is correct for the current learning stage but is not optimized for batch transaction efficiency.
+
+State Read-Then-Write Race
 
 save_pipeline_state() is not concurrency-safe.
 
 It currently performs:
 
-SELECT current state
-→ INSERT or UPDATE
+SELECT current state→ INSERT or UPDATE
 
 without protecting the full read-modify-write sequence from another concurrent process.
 
-4. Stale Running Runs
+Stale Running Runs
 
 Unexpected process termination can leave:
 
-status = running
-finished_at = NULL
+status = runningfinished_at = NULL
 
-5. Validation Issue Count
+Validation Issue Count
 
 rows_rejected counts validation issues, not unique rejected records.
 
 One invalid observation may produce several issues.
 
-6. Limited Coordinator Coverage
+Test Database Is Manually Provisioned
 
-Incremental planning and staging upserts now have automated tests.
-
-The full main.py coordinator paths are still verified mainly through manual pipeline runs.
-
-7. Test Database Is Manually Provisioned
-
-The PostgreSQL integration tests require the dedicated database:
+PostgreSQL integration tests require:
 
 financial_market_test_db
 
 to exist before tests run.
 
-Automated container provisioning for isolated tests has not been implemented.
+Automated disposable-container provisioning is not implemented.
 
-8. No Warehouse Model Yet
+Full main.py Coordinator Coverage
 
-No analytical star schema, dimensions, fact table or warehouse loader exists yet.
+Incremental, staging and warehouse components have automated tests.
 
-9. No Multi-Row Same-Key Batch Policy
+The complete top-level main.py success / no-work / no-data / failure paths are still verified mainly through component tests and manual pipeline runs.
 
-The validation layer checks duplicate observations inside one transformed batch, reducing the chance that one upsert call contains the same business key more than once.
+Single Latest Database Version
 
-There is no separate loading-layer policy for multiple conflicting versions of the same business key inside one batch.
+The staging and warehouse tables keep the latest accepted market values for a business key.
+
+They do not preserve a database-level version history of every correction.
+
+Immutable raw JSON files remain the audit source.
+
+Schema Migration Strategy
+
+Small schema evolution is currently handled directly in initialization code.
+
+A dedicated migration framework has not been introduced.
+
+Validation Key Difference
+
+Batch duplicate validation currently checks:
+
+symbol + price_date
+
+while staging identity is:
+
+source_name + symbol + interval + price_date
+
+This may be aligned later if broader source / interval support requires it.
 
 Current Files and Responsibilities
 
-src/main.py
-→ top-level pipeline coordination
-→ incremental plan execution
-→ upsert counter integration
+src/main.py→ top-level pipeline coordination→ incremental plan execution→ staging upsert→ warehouse load integration→ pipeline state and run completion coordination
 
-src/config.py
-→ API and PostgreSQL configuration
+src/config.py→ API and PostgreSQL configuration
 
-src/api_client.py
-→ Twelve Data request, date-range parameters and provider errors
+src/api_client.py→ Twelve Data requests→ explicit date ranges→ provider and connection errors
 
-src/raw_storage.py
-→ immutable raw JSON and metadata storage
+src/raw_storage.py→ immutable raw JSON→ metadata sidecar→ replay support
 
-src/transform.py
-→ typed normalization
+src/transform.py→ typed normalization into MarketPriceRecord
 
-src/validate.py
-→ structured market-data validation
-→ duplicate detection within one transformed batch
+src/validate.py→ structured market-data validation→ duplicate detection inside transformed batches
 
-src/database.py
-→ PostgreSQL connections and initialization
-→ idempotent daily-price upserts
-→ provider correction updates
-→ inserted / updated operation counters
-→ pipeline run history and state
+src/database.py→ PostgreSQL connections→ schema initialization→ staging upsert→ provider correction handling→ pipeline run history→ pipeline state→ warehouse DDL→ dimension get-or-create functions→ fact loading→ warehouse orchestration
 
-src/incremental.py
-→ full/incremental request planning and overlap-window logic
+src/incremental.py→ full / incremental planning→ watermark logic→ overlap-window logic
 
-tests/test_incremental.py
-→ incremental extraction planning unit tests
+tests/test_incremental.py→ incremental extraction-planning unit tests
 
-tests/test_database_upsert.py
-→ isolated PostgreSQL integration tests
-→ insert behavior
-→ repeated-run idempotency
-→ correction handling
+tests/test_database_upsert.py→ isolated PostgreSQL staging integration tests→ insert behavior→ idempotency→ provider correction handling
 
-pytest.ini
-→ repository-root import path for pytest
+tests/test_warehouse.py→ isolated PostgreSQL warehouse integration tests→ dimension idempotency→ asset attribute update→ date-key generation→ fact insert→ fact idempotency→ fact correction→ warehouse orchestration
 
-No warehouse module exists yet.
+pytest.ini→ repository-root Python import path for pytest
+
+DAILY_REPORT.md→ detailed development-session history
+
+PROJECT_STATE.md→ current durable project architecture and status
 
 Key Lessons So Far
 
@@ -1637,10 +1210,6 @@ Existing state selects the incremental-load path.
 
 Request planning should be separate from API and database access.
 
-Inclusive and overlapping ranges can intentionally repeat existing dates.
-
-Starting strictly after the watermark avoids conflicts but may miss corrections.
-
 An overlap window makes recent provider corrections visible.
 
 Incremental extraction and incremental loading are separate concerns.
@@ -1651,7 +1220,7 @@ Idempotency means repeated identical input leaves the same correct final state.
 
 ON CONFLICT uses a real unique rule; it does not infer business similarity.
 
-EXCLUDED represents the incoming row that could not be inserted normally.
+EXCLUDED represents the incoming row involved in a conflict.
 
 DO NOTHING prevents duplicate errors but cannot apply provider corrections.
 
@@ -1659,70 +1228,59 @@ DO UPDATE can replace an existing observation with corrected source values.
 
 IS DISTINCT FROM safely expresses whether stored and incoming values differ.
 
-Lineage timestamps and file paths must not determine whether a business correction occurred.
-
-An unchanged conflict can legitimately produce no RETURNING row.
-
-cursor.rowcount cannot distinguish inserts from updates in an upsert batch.
-
-executemany(..., returning=True) requires iteration over cursor.results().
-
-Operation counters should report actual inserts and actual business-value updates.
+Lineage metadata should not decide whether a business correction occurred.
 
 Integration tests are necessary when correctness depends on PostgreSQL semantics.
 
-Test cleanup should be narrowly scoped and must not endanger development data.
-
-No-data and no-work runs should not advance the watermark.
-
 State must never move ahead of successfully stored database data.
 
-Daily market data is based on trading days, not all calendar days.
+A warehouse table must have an explicit grain before implementation.
+
+Dimensions provide reusable descriptive context.
+
+Facts store measurable events at a defined grain.
+
+Surrogate keys separate warehouse relationships from unstable or composite source identifiers.
+
+Business keys are still required to identify whether a dimension member already exists.
+
+A date dimension can use a deterministic YYYYMMDD integer key.
+
+Foreign-key table creation order matters.
+
+Idempotency must be preserved in both staging and warehouse layers.
+
+Fact upserts can apply corrections without changing fact-table grain.
+
+Warehouse orchestration tests verify that individually correct components are connected correctly.
+
+A star schema makes analytical relationships explicit and prepares the project for reusable SQL analysis.
 
 Next Sprint
 
 Begin:
 
-Sprint 12 — Warehouse Modeling
+Sprint 13 — Analytical SQL
 
-Learning topics:
+Goal:
 
-OLTP versus OLAP
-staging versus warehouse responsibilities
-fact tables
-dimension tables
-grain
-natural keys
-surrogate keys
-star schema
-date dimension
+use the completed warehouse to answer meaningful historical market questions with SQL.
 
-Planned implementation direction:
+The next session should begin by defining the analytical questions before writing queries.
 
-review the analytical requirements
-→ define the grain of each warehouse table
-→ finalize dimension boundaries
-→ define surrogate and natural keys
-→ design the daily market-price fact table
-→ document relationships
-→ create the warehouse schema and tables only after the model is understood
+Likely learning topics:
 
-Planned provisional model:
+analytical query designfact-to-dimension joinsGROUP BYaggregationsdate-based filteringwindow functionsLAG()daily returnsmoving averagesrankingrolling calculationsCTEsSQL views where usefulquery readability and validation
 
-dim_asset
-dim_exchange
-dim_date
-fact_daily_market_price
+Initial direction:
+
+define useful business / analytical questions→ identify required warehouse grain→ write focused SQL queries→ verify results against known records→ add reusable analytical SQL files→ test important analytical logic→ prepare portfolio-friendly outputs
 
 Do not begin yet:
 
-warehouse loading logic
-analytical SQL
-multi-asset coordination
-concurrency improvements
-full transaction redesign
+multi-asset coordinationfull transaction redesignconcurrency improvementsschedulingcloud deployment
 
-The next session should begin with explanations and small unrelated modeling examples before project implementation.
+unless analytical work exposes a correctness requirement that makes one of them necessary.
 
 Useful Run Commands
 
@@ -1746,13 +1304,17 @@ Run all tests:
 
 pytest
 
-Alternative test command:
+Alternative:
 
 python -m pytest
 
-Run upsert integration tests only:
+Run staging upsert integration tests:
 
 pytest tests/test_database_upsert.py -v
+
+Run warehouse integration tests:
+
+pytest tests/test_warehouse.py -v
 
 Open development PostgreSQL:
 
@@ -1762,47 +1324,24 @@ Open test PostgreSQL:
 
 docker compose exec database psql -U harry -d financial_market_test_db
 
-Latest runs:
+Useful Database Queries
 
-SELECT
-    run_id,
-    started_at,
-    finished_at,
-    status,
-    run_type,
-    requested_assets,
-    rows_extracted,
-    rows_inserted,
-    rows_updated,
-    rows_rejected,
-    error_message
-FROM market_data.pipeline_run
-ORDER BY run_id DESC;
+Latest pipeline runs:
 
-Current state:
+SELECTrun_id,started_at,finished_at,status,run_type,requested_assets,rows_extracted,rows_inserted,rows_updated,rows_rejected,error_messageFROM market_data.pipeline_runORDER BY run_id DESC;
 
-SELECT
-    source_name,
-    symbol,
-    interval,
-    last_successful_date,
-    last_successful_run_id,
-    updated_at
-FROM market_data.pipeline_state;
+Current pipeline state:
 
-Latest stored market date:
+SELECTsource_name,symbol,interval,last_successful_date,last_successful_run_id,updated_atFROM market_data.pipeline_state;
 
-SELECT MAX(price_date)
-FROM market_data.daily_prices
-WHERE source_name = 'twelve_data'
-  AND symbol = 'AAPL'
-  AND interval = '1day';
+Latest stored staging market date:
 
-Verify one business key has one row:
+SELECT MAX(price_date)FROM market_data.daily_pricesWHERE source_name = 'twelve_data'AND symbol = 'AAPL'AND interval = '1day';
 
-SELECT COUNT(*)
-FROM market_data.daily_prices
-WHERE source_name = 'twelve_data'
-  AND symbol = 'AAPL'
-  AND interval = '1day'
-  AND price_date = DATE '2026-08-04';
+Warehouse row counts:
+
+SELECT COUNT() FROM market_data.dim_exchange;SELECT COUNT() FROM market_data.dim_asset;SELECT COUNT() FROM market_data.dim_date;SELECT COUNT() FROM market_data.fact_daily_market_price;
+
+Warehouse verification JOIN:
+
+SELECTasset.symbol,exchange.exchange_name,calendar.full_date,fact.close_price,fact.volumeFROM market_data.fact_daily_market_price AS factJOIN market_data.dim_asset AS assetON fact.asset_key = asset.asset_keyJOIN market_data.dim_exchange AS exchangeON asset.exchange_key = exchange.exchange_keyJOIN market_data.dim_date AS calendarON fact.date_key = calendar.date_keyORDER BY calendar.full_date;

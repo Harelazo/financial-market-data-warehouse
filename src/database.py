@@ -39,6 +39,12 @@ def initialize_database() -> None:
             create_pipeline_run_table(cursor= cursor)  
             create_pipeline_state_table(cursor= cursor)
 
+            create_exchange_dimension_table(cursor= cursor)
+            create_date_dimension_table(cursor= cursor)
+            create_asset_dimension_table(cursor= cursor)
+            create_daily_market_price_fact_table(cursor= cursor)
+
+
 
 def create_market_prices_table(
     cursor: psycopg.Cursor,
@@ -494,4 +500,360 @@ def get_latest_market_price_date(source_name: str,symbol: str,interval: str,) ->
 
 
 
-    
+def create_exchange_dimension_table(
+    cursor: psycopg.Cursor,
+) -> None:
+
+    ddl_query = """
+        CREATE TABLE IF NOT EXISTS market_data.dim_exchange (
+            exchange_key BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            exchange_name TEXT NOT NULL UNIQUE
+        );
+    """
+    cursor.execute(ddl_query)
+
+
+def create_asset_dimension_table(
+    cursor: psycopg.Cursor,
+) -> None:
+
+    ddl_query = """
+        CREATE TABLE IF NOT EXISTS market_data.dim_asset (
+            asset_key BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            source_name TEXT NOT NULL,
+            symbol TEXT NOT NULL,
+            currency TEXT NOT NULL,
+            exchange_key BIGINT NOT NULL,
+
+            CONSTRAINT uq_dim_asset_business_key
+                UNIQUE (source_name, symbol, exchange_key),
+
+            CONSTRAINT fk_dim_asset_exchange
+                FOREIGN KEY (exchange_key)
+                REFERENCES market_data.dim_exchange(exchange_key)
+        );
+    """
+    cursor.execute(ddl_query)
+
+
+def create_date_dimension_table(
+    cursor: psycopg.Cursor,
+) -> None:
+
+    ddl_query = """
+        CREATE TABLE IF NOT EXISTS market_data.dim_date (
+            date_key INTEGER PRIMARY KEY,
+            full_date DATE NOT NULL,
+            year INTEGER NOT NULL,
+            quarter INTEGER NOT NULL,
+            month INTEGER NOT NULL,
+            day_of_month INTEGER NOT NULL,
+            day_of_week INTEGER NOT NULL,
+            day_name TEXT NOT NULL,
+            is_weekend BOOLEAN NOT NULL,
+
+            CONSTRAINT uq_dim_date_full_date
+                UNIQUE (full_date),
+
+            CONSTRAINT chk_dim_date_quarter
+                CHECK (quarter BETWEEN 1 AND 4),
+
+            CONSTRAINT chk_dim_date_month
+                CHECK (month BETWEEN 1 AND 12),
+
+            CONSTRAINT chk_dim_date_day_of_month
+                CHECK (day_of_month BETWEEN 1 AND 31),
+
+            CONSTRAINT chk_dim_date_day_of_week
+                CHECK (day_of_week BETWEEN 1 AND 7)
+        );
+    """
+    cursor.execute(ddl_query)
+
+
+def create_daily_market_price_fact_table(
+    cursor: psycopg.Cursor,
+) -> None:
+
+    ddl_query = """
+        CREATE TABLE IF NOT EXISTS market_data.fact_daily_market_price (
+            asset_key BIGINT NOT NULL,
+            date_key INTEGER NOT NULL,
+            open_price NUMERIC NOT NULL,
+            high_price NUMERIC NOT NULL,
+            low_price NUMERIC NOT NULL,
+            close_price NUMERIC NOT NULL,
+            volume BIGINT NOT NULL,
+            captured_at TIMESTAMPTZ NOT NULL,
+
+            CONSTRAINT pk_fact_daily_market_price
+                PRIMARY KEY (asset_key, date_key),
+
+            CONSTRAINT fk_fact_asset
+                FOREIGN KEY (asset_key)
+                REFERENCES market_data.dim_asset(asset_key),
+
+            CONSTRAINT fk_fact_date
+                FOREIGN KEY (date_key)
+                REFERENCES market_data.dim_date(date_key),
+
+            CONSTRAINT chk_fact_values_non_negative
+                CHECK (
+                    open_price >= 0
+                    AND high_price >= 0
+                    AND low_price >= 0
+                    AND close_price >= 0
+                    AND volume >= 0
+                ),
+
+            CONSTRAINT chk_fact_high_above_equal_low
+                CHECK (high_price >= low_price),
+
+            CONSTRAINT chk_fact_high_above_equal_open
+                CHECK (high_price >= open_price),
+
+            CONSTRAINT chk_fact_high_above_equal_close
+                CHECK (high_price >= close_price),
+
+            CONSTRAINT chk_fact_low_below_equal_open
+                CHECK (low_price <= open_price),
+
+            CONSTRAINT chk_fact_low_below_equal_close
+                CHECK (low_price <= close_price)
+        );
+    """
+    cursor.execute(ddl_query)
+
+
+def get_or_create_exchange_key(
+    exchange_name: str,
+) -> int:
+    if not isinstance(exchange_name, str) or not exchange_name.strip():
+        raise ValueError("exchange_name must be a non-empty string")
+    clean_exchange_name = exchange_name.strip()
+    insert_query = """
+        INSERT INTO market_data.dim_exchange (exchange_name)
+        VALUES (%s)
+        ON CONFLICT (exchange_name)
+        DO NOTHING
+        RETURNING exchange_key;
+    """
+    select_query = """
+        SELECT exchange_key
+        FROM market_data.dim_exchange 
+        WHERE exchange_name = %s;
+    """
+    value = (
+        clean_exchange_name,
+    )
+    with create_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(insert_query,value)
+            row = cursor.fetchone()
+            if row is not None:
+                return row[0]
+            cursor.execute(select_query,value)
+            row = cursor.fetchone()
+            if row is None:
+                raise RuntimeError(f"Exchange key was not found after insert conflict: {clean_exchange_name}")
+            else:
+                return row[0] 
+
+
+
+
+
+
+def get_or_create_asset_key(
+    source_name: str,
+    symbol: str,
+    currency: str,
+    exchange_key: int,
+) -> int:
+    for field_name, value in (
+        ("source_name", source_name),
+        ("symbol", symbol),
+        ("currency", currency),
+    ):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{field_name} must be a non-empty string")
+
+    if not isinstance(exchange_key, int) or isinstance(exchange_key, bool) or exchange_key <= 0:
+                raise ValueError(" exchange_key is invalid")
+
+
+    clean_source_name = source_name.strip()
+    clean_symbol = symbol.strip()
+    clean_currency = currency.strip()
+
+
+    insert_query = """
+        INSERT INTO market_data.dim_asset (source_name ,symbol ,currency ,exchange_key)
+        VALUES (%s, %s, %s, %s)
+        ON CONFLICT (source_name, symbol, exchange_key)
+        DO UPDATE
+        SET currency = EXCLUDED.currency
+        RETURNING asset_key;
+    """
+    value = (
+        clean_source_name,
+        clean_symbol,
+        clean_currency,
+        exchange_key
+
+    )
+    with create_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(insert_query, value)
+            row = cursor.fetchone()
+
+            if row is None:
+                raise RuntimeError(
+                    "Asset key was not returned after insert or update"
+                )
+
+            return row[0]
+
+
+def get_or_create_date_key(
+    full_date: date,
+) -> int:
+
+    if not isinstance(full_date, date):
+        raise ValueError("full_date must be a date")
+
+    date_key = int(full_date.strftime("%Y%m%d"))
+    year = full_date.year
+    month = full_date.month
+    day_of_month = full_date.day
+    quarter = ((month - 1) // 3) + 1
+    day_of_week = full_date.isoweekday()
+    day_name = full_date.strftime("%A")
+    is_weekend = day_of_week in (6, 7)
+
+    insert_query = """
+        INSERT INTO market_data.dim_date (
+            date_key,
+            full_date,
+            year,
+            month,
+            day_of_month,
+            quarter,
+            day_of_week,
+            day_name,
+            is_weekend
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (date_key)
+        DO NOTHING;
+    """
+
+    values = (
+        date_key,
+        full_date,
+        year,
+        month,
+        day_of_month,
+        quarter,
+        day_of_week,
+        day_name,
+        is_weekend,
+    )
+
+    with create_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(insert_query, values)
+
+    return date_key 
+
+def load_market_price_dimensions(
+    record: MarketPriceRecord,
+) -> tuple[int, int]:
+    exchange_key = get_or_create_exchange_key(record.exchange)
+    asset_key = get_or_create_asset_key(record.source_name ,record.symbol ,record.currency ,exchange_key)
+    date_key = get_or_create_date_key(record.price_date)
+    return asset_key, date_key
+
+
+
+def load_daily_market_price_fact(
+    record: MarketPriceRecord,
+    asset_key: int,
+    date_key: int,
+) -> None:
+    if (
+        not isinstance(asset_key, int)
+        or isinstance(asset_key, bool)
+        or asset_key <= 0
+    ):
+        raise ValueError("asset_key must be a positive integer")
+
+    if (
+        not isinstance(date_key, int)
+        or isinstance(date_key, bool)
+        or date_key <= 0
+    ):
+        raise ValueError("date_key must be a positive integer")
+
+    insert_query = """
+        INSERT INTO market_data.fact_daily_market_price AS existing (
+            asset_key,
+            date_key,
+            open_price,
+            high_price,
+            low_price,
+            close_price,
+            volume,
+            captured_at
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (asset_key, date_key)
+        DO UPDATE
+        SET
+            open_price = EXCLUDED.open_price,
+            high_price = EXCLUDED.high_price,
+            low_price = EXCLUDED.low_price,
+            close_price = EXCLUDED.close_price,
+            volume = EXCLUDED.volume,
+            captured_at = EXCLUDED.captured_at
+        WHERE
+            existing.open_price IS DISTINCT FROM EXCLUDED.open_price
+            OR existing.high_price IS DISTINCT FROM EXCLUDED.high_price
+            OR existing.low_price IS DISTINCT FROM EXCLUDED.low_price
+            OR existing.close_price IS DISTINCT FROM EXCLUDED.close_price
+            OR existing.volume IS DISTINCT FROM EXCLUDED.volume;
+    """
+
+    values = (
+        asset_key,
+        date_key,
+        record.open_price,
+        record.high_price,
+        record.low_price,
+        record.close_price,
+        record.volume,
+        record.captured_at,
+    )
+
+    with create_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(insert_query, values)
+
+def load_market_price_warehouse_record(
+    record: MarketPriceRecord,
+) -> None:
+    asset_key, date_key = load_market_price_dimensions(
+        record=record,
+    )
+
+    load_daily_market_price_fact(
+        record=record,
+        asset_key=asset_key,
+        date_key=date_key,
+    )
+
+def load_market_price_warehouse_records(
+    records: list[MarketPriceRecord],
+) -> None:
+    for record in records:
+        load_market_price_warehouse_record(record)
