@@ -20,7 +20,10 @@ from src.database import(
 )
 from src.analytics import(
     get_return_since_date,
-    get_moving_average_info
+    get_moving_average_info,
+    get_daily_price_change,
+    get_distance_from_all_time_high,
+
 )
 from src.transform import(
     MarketPriceRecord
@@ -428,4 +431,356 @@ def test_get_moving_average_info_raises_for_missing_asset(
         symbol =  "TEST_ORCHESTRATION",
         exchange =  "missing",
         )
+
+
+def test_get_daily_price_change_correct_return(
+    test_database,
+) -> None:
+
+    first_record =  MarketPriceRecord (
+        source_name = "test_source",
+        symbol = "TEST_ORCHESTRATION",
+        interval = "1day",
+        currency = "USD", 
+        exchange  = "TEST_EXCHANGE",
+        price_date = date(2020, 8, 8),
+        open_price=Decimal("60.00"),
+        high_price=Decimal("65.00"),
+        low_price=Decimal("49.00"),
+        close_price=Decimal("50.00"),
+        volume=1000,
+        captured_at = datetime(2026, 8, 7, 10, 0, tzinfo=timezone.utc),
+        raw_file_path="data/raw/test_insert.json",
+        )
+    load_market_price_warehouse_record(first_record)
+    
+
+    second_record =  MarketPriceRecord (
+        source_name = "test_source",
+        symbol = "TEST_ORCHESTRATION",
+        interval = "1day",
+        currency = "USD", 
+        exchange  = "TEST_EXCHANGE",
+        price_date = date(2022, 8, 8),
+        open_price=Decimal("90.00"),
+        high_price=Decimal("110.00"),
+        low_price=Decimal("85.00"),
+        close_price=Decimal("100.00"),
+        volume=1000,
+        captured_at = datetime(2026, 8, 7, 10, 0, tzinfo=timezone.utc),
+        raw_file_path="data/raw/test_insert.json",
+        )
+    load_market_price_warehouse_record(second_record)
+    
+
+    third_record =  MarketPriceRecord (
+        source_name = "test_source",
+        symbol = "TEST_ORCHESTRATION",
+        interval = "1day",
+        currency = "USD", 
+        exchange  = "TEST_EXCHANGE",
+        price_date = date(2025, 8, 8),
+        open_price=Decimal("250.00"),
+        high_price=Decimal("303.00"),
+        low_price=Decimal("220.00"),
+        close_price=Decimal("300.00"),
+        volume=1000,
+        captured_at = datetime(2026, 8, 7, 10, 0, tzinfo=timezone.utc),
+        raw_file_path="data/raw/test_insert.json",
+        )
+    load_market_price_warehouse_record(third_record)
+
+    latest_date,latest_price,previous_date,previous_close,daily_change,daily_change_pct = get_daily_price_change(
+        source_name =  "test_source", 
+        symbol =  "TEST_ORCHESTRATION",
+        exchange =  "TEST_EXCHANGE",
+    )
+    assert latest_date == date(2025, 8, 8)
+    assert latest_price == Decimal("300.00")
+    assert previous_date == date(2022, 8, 8)
+    assert previous_close == Decimal("100.00")
+    assert daily_change == Decimal("200.00")
+    assert daily_change_pct == Decimal("200.00")
+
+
+def test_get_daily_price_change_raises_for_insufficient_history(
+    test_database,
+) -> None:
+
+    first_record =  MarketPriceRecord (
+        source_name = "test_source",
+        symbol = "TEST_ORCHESTRATION",
+        interval = "1day",
+        currency = "USD", 
+        exchange  = "TEST_EXCHANGE",
+        price_date = date(2020, 8, 8),
+        open_price=Decimal("60.00"),
+        high_price=Decimal("65.00"),
+        low_price=Decimal("49.00"),
+        close_price=Decimal("50.00"),
+        volume=1000,
+        captured_at = datetime(2026, 8, 7, 10, 0, tzinfo=timezone.utc),
+        raw_file_path="data/raw/test_insert.json",
+        )
+    load_market_price_warehouse_record(first_record)
+
+    with pytest.raises(ValueError):
+        get_daily_price_change(
+        source_name =  "test_source", 
+        symbol =  "TEST_ORCHESTRATION",
+        exchange =  "TEST_EXCHANGE",
+        )
+
+
+
+
+def test_get_daily_price_change_raises_for_missing_asset(
+    test_database,
+) -> None:
+
+    first_record =  MarketPriceRecord (
+        source_name = "test_source",
+        symbol = "TEST_ORCHESTRATION",
+        interval = "1day",
+        currency = "USD", 
+        exchange  = "TEST_EXCHANGE",
+        price_date = date(2020, 8, 8),
+        open_price=Decimal("60.00"),
+        high_price=Decimal("65.00"),
+        low_price=Decimal("49.00"),
+        close_price=Decimal("50.00"),
+        volume=1000,
+        captured_at = datetime(2026, 8, 7, 10, 0, tzinfo=timezone.utc),
+        raw_file_path="data/raw/test_insert.json",
+        )
+    load_market_price_warehouse_record(first_record)
+    second_record =  MarketPriceRecord (
+        source_name = "test_source",
+        symbol = "TEST_ORCHESTRATION",
+        interval = "1day",
+        currency = "USD", 
+        exchange  = "TEST_EXCHANGE",
+        price_date = date(2022, 8, 8),
+        open_price=Decimal("90.00"),
+        high_price=Decimal("110.00"),
+        low_price=Decimal("85.00"),
+        close_price=Decimal("100.00"),
+        volume=1000,
+        captured_at = datetime(2026, 8, 7, 10, 0, tzinfo=timezone.utc),
+        raw_file_path="data/raw/test_insert.json",
+        )
+    load_market_price_warehouse_record(second_record)
+    
+    with pytest.raises(ValueError):
+        get_daily_price_change(
+        source_name =  "test_source", 
+        symbol =  "TEST_ORCHESTRATION",
+        exchange =  "missing",
+        )
+
+
+
+def test_get_distance_from_all_time_high_correct_return(
+    test_database,
+) -> None:
+
+    first_record =  MarketPriceRecord (
+        source_name = "test_source",
+        symbol = "TEST_ORCHESTRATION",
+        interval = "1day",
+        currency = "USD", 
+        exchange  = "TEST_EXCHANGE",
+        price_date = date(2020, 8, 8),
+        open_price=Decimal("60.00"),
+        high_price=Decimal("65.00"),
+        low_price=Decimal("49.00"),
+        close_price=Decimal("50.00"),
+        volume=1000,
+        captured_at = datetime(2026, 8, 7, 10, 0, tzinfo=timezone.utc),
+        raw_file_path="data/raw/test_insert.json",
+        )
+    load_market_price_warehouse_record(first_record)
+    
+
+    second_record =  MarketPriceRecord (
+        source_name = "test_source",
+        symbol = "TEST_ORCHESTRATION",
+        interval = "1day",
+        currency = "USD", 
+        exchange  = "TEST_EXCHANGE",
+        price_date = date(2022, 8, 8),
+        open_price=Decimal("200.00"),
+        high_price=Decimal("200.00"),
+        low_price=Decimal("200.00"),
+        close_price=Decimal("200.00"),
+        volume=1000,
+        captured_at = datetime(2026, 8, 7, 10, 0, tzinfo=timezone.utc),
+        raw_file_path="data/raw/test_insert.json",
+        )
+    load_market_price_warehouse_record(second_record)
+    
+
+    third_record =  MarketPriceRecord (
+        source_name = "test_source",
+        symbol = "TEST_ORCHESTRATION",
+        interval = "1day",
+        currency = "USD", 
+        exchange  = "TEST_EXCHANGE",
+        price_date = date(2025, 8, 8),
+        open_price=Decimal("140.00"),
+        high_price=Decimal("140.00"),
+        low_price=Decimal("140.00"),
+        close_price=Decimal("140.00"),
+        volume=1000,
+        captured_at = datetime(2026, 8, 7, 10, 0, tzinfo=timezone.utc),
+        raw_file_path="data/raw/test_insert.json",
+        )
+    load_market_price_warehouse_record(third_record)
+
+    latest_price,all_time_high,distance_from_ath,distance_from_ath_pct = get_distance_from_all_time_high(
+        source_name =  "test_source", 
+        symbol =  "TEST_ORCHESTRATION",
+        exchange =  "TEST_EXCHANGE",
+    )
+    assert latest_price == Decimal("140.00")
+    assert all_time_high == Decimal("200.00")
+    assert distance_from_ath == Decimal("-60.00")
+    assert distance_from_ath_pct == Decimal("-30.00")
+
+
+
+
+def test_get_distance_from_all_time_high_correct_return_max_is_latest(
+    test_database,
+) -> None:
+
+    first_record =  MarketPriceRecord (
+        source_name = "test_source",
+        symbol = "TEST_ORCHESTRATION",
+        interval = "1day",
+        currency = "USD", 
+        exchange  = "TEST_EXCHANGE",
+        price_date = date(2020, 8, 8),
+        open_price=Decimal("60.00"),
+        high_price=Decimal("65.00"),
+        low_price=Decimal("49.00"),
+        close_price=Decimal("50.00"),
+        volume=1000,
+        captured_at = datetime(2026, 8, 7, 10, 0, tzinfo=timezone.utc),
+        raw_file_path="data/raw/test_insert.json",
+        )
+    load_market_price_warehouse_record(first_record)
+    
+
+    second_record =  MarketPriceRecord (
+        source_name = "test_source",
+        symbol = "TEST_ORCHESTRATION",
+        interval = "1day",
+        currency = "USD", 
+        exchange  = "TEST_EXCHANGE",
+        price_date = date(2022, 8, 8),
+        open_price=Decimal("140.00"),
+        high_price=Decimal("140.00"),
+        low_price=Decimal("140.00"),
+        close_price=Decimal("140.00"),
+        volume=1000,
+        captured_at = datetime(2026, 8, 7, 10, 0, tzinfo=timezone.utc),
+        raw_file_path="data/raw/test_insert.json",
+        )
+    load_market_price_warehouse_record(second_record)
+    
+
+    third_record =  MarketPriceRecord (
+        source_name = "test_source",
+        symbol = "TEST_ORCHESTRATION",
+        interval = "1day",
+        currency = "USD", 
+        exchange  = "TEST_EXCHANGE",
+        price_date = date(2025, 8, 8),
+        open_price=Decimal("200.00"),
+        high_price=Decimal("200.00"),
+        low_price=Decimal("200.00"),
+        close_price=Decimal("200.00"),
+        volume=1000,
+        captured_at = datetime(2026, 8, 7, 10, 0, tzinfo=timezone.utc),
+        raw_file_path="data/raw/test_insert.json",
+        )
+    load_market_price_warehouse_record(third_record)
+
+    latest_price,all_time_high,distance_from_ath,distance_from_ath_pct = get_distance_from_all_time_high(
+        source_name =  "test_source", 
+        symbol =  "TEST_ORCHESTRATION",
+        exchange =  "TEST_EXCHANGE",
+    )
+    assert latest_price == Decimal("200.00")
+    assert all_time_high == Decimal("200.00")
+    assert distance_from_ath == Decimal("0")
+    assert distance_from_ath_pct == Decimal("0")
+
+
+            
+def test_get_distance_from_all_time_high_raises_for_missing_asset(
+    test_database,
+) -> None:
+
+    first_record =  MarketPriceRecord (
+        source_name = "test_source",
+        symbol = "TEST_ORCHESTRATION",
+        interval = "1day",
+        currency = "USD", 
+        exchange  = "TEST_EXCHANGE",
+        price_date = date(2020, 8, 8),
+        open_price=Decimal("60.00"),
+        high_price=Decimal("65.00"),
+        low_price=Decimal("49.00"),
+        close_price=Decimal("50.00"),
+        volume=1000,
+        captured_at = datetime(2026, 8, 7, 10, 0, tzinfo=timezone.utc),
+        raw_file_path="data/raw/test_insert.json",
+        )
+    load_market_price_warehouse_record(first_record)
+    
+
+    second_record =  MarketPriceRecord (
+        source_name = "test_source",
+        symbol = "TEST_ORCHESTRATION",
+        interval = "1day",
+        currency = "USD", 
+        exchange  = "TEST_EXCHANGE",
+        price_date = date(2022, 8, 8),
+        open_price=Decimal("140.00"),
+        high_price=Decimal("140.00"),
+        low_price=Decimal("140.00"),
+        close_price=Decimal("140.00"),
+        volume=1000,
+        captured_at = datetime(2026, 8, 7, 10, 0, tzinfo=timezone.utc),
+        raw_file_path="data/raw/test_insert.json",
+        )
+    load_market_price_warehouse_record(second_record)
+    
+
+    third_record =  MarketPriceRecord (
+        source_name = "test_source",
+        symbol = "TEST_ORCHESTRATION",
+        interval = "1day",
+        currency = "USD", 
+        exchange  = "TEST_EXCHANGE",
+        price_date = date(2025, 8, 8),
+        open_price=Decimal("200.00"),
+        high_price=Decimal("200.00"),
+        low_price=Decimal("200.00"),
+        close_price=Decimal("200.00"),
+        volume=1000,
+        captured_at = datetime(2026, 8, 7, 10, 0, tzinfo=timezone.utc),
+        raw_file_path="data/raw/test_insert.json",
+        )
+    load_market_price_warehouse_record(third_record)
+
+    with pytest.raises(ValueError):
+        get_distance_from_all_time_high(
+        source_name =  "test_source", 
+        symbol =  "TEST_ORCHESTRATION",
+        exchange =  "missing",
+        )
+
 

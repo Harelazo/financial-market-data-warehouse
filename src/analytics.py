@@ -245,3 +245,169 @@ def get_moving_average_info(
 
 
 
+def get_daily_price_change(
+    source_name: str,
+    symbol: str,
+    exchange: str,
+):
+
+    if not isinstance(source_name, str) or not source_name.strip():
+        raise ValueError("source_name must be a non-empty string")
+    clean_source_name = source_name.strip()
+    if not isinstance(symbol, str) or not symbol.strip():
+        raise ValueError("symbol must be a non-empty string")
+    clean_symbol = symbol.strip().upper()
+    if not isinstance(exchange, str) or not exchange.strip():
+        raise ValueError("exchange must be a non-empty string")
+    clean_exchange = exchange.strip().upper()
+    asset_key_query = """
+            SELECT
+                a.asset_key AS asset_key
+            FROM market_data.dim_asset a
+            JOIN market_data.dim_exchange e
+                ON a.exchange_key = e.exchange_key
+            WHERE a.source_name = %s
+            AND a.symbol = %s
+            AND e.exchange_name = %s
+    """
+    values = (
+        clean_source_name,
+        clean_symbol,
+        clean_exchange,
+
+    )
+    with create_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(asset_key_query, values)
+            row = cursor.fetchone()
+            if row is None:
+                raise ValueError("Asset not found")
+        
+    asset_key, = row
+    if  asset_key is None:
+        raise ValueError("date valitaion failed")
+    elif not isinstance(asset_key, int):
+        raise ValueError("Failed to recive asset_key")
+
+
+    daily_price_query = """
+        WITH market_prices_with_lag AS (
+            SELECT
+                d.full_date AS latest_date,
+                fd.close_price AS latest_price,
+                LAG(d.full_date) OVER (
+                    ORDER BY d.full_date ASC
+                ) AS previous_date,
+                LAG(fd.close_price) OVER (
+                    ORDER BY d.full_date ASC
+                ) AS previous_close
+            FROM market_data.fact_daily_market_price fd
+            JOIN market_data.dim_date d
+                ON fd.date_key = d.date_key
+            WHERE fd.asset_key = %s
+        )
+        SELECT
+            latest_date,
+            latest_price,
+            previous_date,
+            previous_close,
+            (latest_price - previous_close) AS daily_change,
+            ROUND(((latest_price - previous_close) / previous_close) * 100, 2) AS daily_change_pct
+        FROM market_prices_with_lag
+        ORDER BY latest_date DESC
+        LIMIT 1;
+    """
+    values = (
+        asset_key,
+    )
+
+    with create_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(daily_price_query, values)
+            row = cursor.fetchone()
+            if row is None:
+                raise ValueError("Request failed")
+
+    latest_date,latest_price,previous_date,previous_close,daily_change,daily_change_pct, = row
+    if previous_close is None:
+        raise ValueError("Not enough rows")
+    return row
+
+
+def get_distance_from_all_time_high(
+    source_name: str,
+    symbol: str,
+    exchange: str,
+):
+
+    if not isinstance(source_name, str) or not source_name.strip():
+        raise ValueError("source_name must be a non-empty string")
+    clean_source_name = source_name.strip()
+    if not isinstance(symbol, str) or not symbol.strip():
+        raise ValueError("symbol must be a non-empty string")
+    clean_symbol = symbol.strip().upper()
+    if not isinstance(exchange, str) or not exchange.strip():
+        raise ValueError("exchange must be a non-empty string")
+    clean_exchange = exchange.strip().upper()
+    asset_key_query = """
+            SELECT
+                a.asset_key AS asset_key
+            FROM market_data.dim_asset a
+            JOIN market_data.dim_exchange e
+                ON a.exchange_key = e.exchange_key
+            WHERE a.source_name = %s
+            AND a.symbol = %s
+            AND e.exchange_name = %s
+    """
+    values = (
+        clean_source_name,
+        clean_symbol,
+        clean_exchange,
+
+    )
+    with create_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(asset_key_query, values)
+            row = cursor.fetchone()
+            if row is None:
+                raise ValueError("Asset not found")
+        
+    asset_key, = row
+    if  asset_key is None:
+        raise ValueError("date valitaion failed")
+    elif not isinstance(asset_key, int):
+        raise ValueError("Failed to recive asset_key")
+
+
+    daily_price_query = """
+        WITH market_prices_with_over_max AS (
+            SELECT
+                d.full_date AS latest_date,
+                fd.close_price AS latest_price,
+                MAX(fd.close_price) OVER () AS all_time_high
+            FROM market_data.fact_daily_market_price fd
+            JOIN market_data.dim_date d
+                ON fd.date_key = d.date_key
+            WHERE fd.asset_key = %s
+        )
+        SELECT
+            latest_price,
+            all_time_high,
+            (latest_price - all_time_high) AS distance_from_ath,
+            ROUND(((latest_price - all_time_high) / all_time_high) * 100, 2) AS distance_from_ath_pct
+        FROM market_prices_with_over_max
+        ORDER BY latest_date DESC
+        LIMIT 1;
+    """
+    values = (
+        asset_key,
+    )
+
+    with create_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(daily_price_query, values)
+            row = cursor.fetchone()
+            if row is None:
+                raise ValueError("Request failed")
+    return row
+
