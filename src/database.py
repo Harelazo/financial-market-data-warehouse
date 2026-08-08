@@ -857,3 +857,6 @@ def load_market_price_warehouse_records(
 ) -> None:
     for record in records:
         load_market_price_warehouse_record(record)
+
+
+

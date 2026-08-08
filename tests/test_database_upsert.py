@@ -1,3 +1,5 @@
+#     pytest tests/test_database_upsert.py -v
+
 import pytest
 
 from src.database import (
@@ -9,34 +11,6 @@ from datetime import date, datetime, timezone
 from decimal import Decimal
 
 from src.transform import MarketPriceRecord
-
-@pytest.fixture
-def test_database(monkeypatch):
-    monkeypatch.setenv(
-        "POSTGRES_DB",
-        "financial_market_test_db",
-    )
-
-    initialize_database()
-
-    def delete_test_records() -> None:
-        delete_query = """
-            DELETE FROM market_data.daily_prices
-            WHERE source_name = %s;
-        """
-
-        values = (
-            "test_provider",
-        )
-        with create_connection() as connection:
-            with connection.cursor() as cursor:
-                cursor.execute(delete_query, values)
-
-    delete_test_records()
-
-    yield
-
-    delete_test_records()
 
 
 def test_database_connection_uses_test_database(

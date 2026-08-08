@@ -17,14 +17,6 @@ from src.transform import(
     MarketPriceRecord
 )
 
-@pytest.fixture
-def test_database(monkeypatch):
-    monkeypatch.setenv(
-        "POSTGRES_DB",
-        "financial_market_test_db",
-    )
-    initialize_database()
-
 def test_get_or_create_exchange_key_is_idempotent(
     test_database,
 ) -> None:
