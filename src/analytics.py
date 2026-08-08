@@ -410,4 +410,127 @@ def get_distance_from_all_time_high(
             if row is None:
                 raise ValueError("Request failed")
     return row
+def get_rolling_volatility_info(
+    source_name: str,
+    symbol: str,
+    exchange: str,
+):
 
+    if not isinstance(source_name, str) or not source_name.strip():
+        raise ValueError("source_name must be a non-empty string")
+    clean_source_name = source_name.strip()
+
+    if not isinstance(symbol, str) or not symbol.strip():
+        raise ValueError("symbol must be a non-empty string")
+    clean_symbol = symbol.strip().upper()
+
+    if not isinstance(exchange, str) or not exchange.strip():
+        raise ValueError("exchange must be a non-empty string")
+    clean_exchange = exchange.strip().upper()
+
+    asset_key_query = """
+        SELECT
+            a.asset_key AS asset_key
+        FROM market_data.dim_asset a
+        JOIN market_data.dim_exchange e
+            ON a.exchange_key = e.exchange_key
+        WHERE a.source_name = %s
+        AND a.symbol = %s
+        AND e.exchange_name = %s
+    """
+
+    values = (
+        clean_source_name,
+        clean_symbol,
+        clean_exchange,
+    )
+
+    with create_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(asset_key_query, values)
+            row = cursor.fetchone()
+
+            if row is None:
+                raise ValueError("Asset not found")
+
+    asset_key, = row
+
+    if asset_key is None:
+        raise ValueError("Asset validation failed")
+    elif not isinstance(asset_key, int):
+        raise ValueError("Failed to receive asset_key")
+
+    volatility_query = """
+        WITH base_data AS (
+            SELECT
+                d.full_date AS full_date,
+                fd.close_price AS close_price
+            FROM market_data.fact_daily_market_price fd
+            JOIN market_data.dim_date d
+                ON fd.date_key = d.date_key
+            WHERE fd.asset_key = %s
+        ),
+
+        previous_price_data AS (
+            SELECT
+                full_date,
+                close_price,
+                LAG(close_price) OVER (
+                    ORDER BY full_date ASC
+                ) AS previous_close
+            FROM base_data
+        ),
+
+        returns_data AS (
+            SELECT
+                full_date,
+                close_price,
+                CASE
+                    WHEN previous_close IS NOT NULL
+                    THEN ((close_price - previous_close) / previous_close) * 100
+                    ELSE NULL
+                END AS daily_return
+            FROM previous_price_data
+        ),
+
+        volatility_data AS (
+            SELECT
+                full_date,
+                close_price,
+                COUNT(daily_return) OVER (
+                    ORDER BY full_date ASC
+                    ROWS BETWEEN 19 PRECEDING AND CURRENT ROW
+                ) AS return_count,
+                STDDEV_SAMP(daily_return) OVER (
+                    ORDER BY full_date ASC
+                    ROWS BETWEEN 19 PRECEDING AND CURRENT ROW
+                ) AS rolling_volatility_20
+            FROM returns_data
+        )
+
+        SELECT
+            full_date AS latest_date,
+            close_price AS current_price,
+            CASE
+                WHEN return_count = 20
+                THEN ROUND(rolling_volatility_20, 2)
+                ELSE NULL
+            END AS volatility_20
+        FROM volatility_data
+        ORDER BY full_date DESC
+        LIMIT 1;
+    """
+
+    values = (
+        asset_key,
+    )
+
+    with create_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(volatility_query, values)
+            row = cursor.fetchone()
+
+            if row is None:
+                raise ValueError("Request failed")
+
+            return row

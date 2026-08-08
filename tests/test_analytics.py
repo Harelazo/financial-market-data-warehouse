@@ -11,6 +11,7 @@
 from datetime import timedelta
 from decimal import Decimal
 from datetime import date, datetime, timezone
+from pickle import NONE
 from re import S
 import pytest
 from src.database import(
@@ -23,6 +24,7 @@ from src.analytics import(
     get_moving_average_info,
     get_daily_price_change,
     get_distance_from_all_time_high,
+    get_rolling_volatility_info
 
 )
 from src.transform import(
@@ -784,3 +786,104 @@ def test_get_distance_from_all_time_high_raises_for_missing_asset(
         )
 
 
+def test_get_rolling_volatility_info_returns_correct_averages(
+    test_database,
+) -> None:
+    records = []
+    for i in range (1,22):
+        record =  MarketPriceRecord (
+            source_name = "test_source",
+            symbol = "TEST_ORCHESTRATION",
+            interval = "1day",
+            currency = "USD", 
+            exchange  = "TEST_EXCHANGE",
+            price_date = date(2025, 1, 1) + timedelta(days=i),
+            open_price=Decimal(i),
+            high_price=Decimal(i),
+            low_price=Decimal(i),
+            close_price=Decimal(i),
+            volume=1000,
+            captured_at = datetime(2026, 8, 7, 10, 0, tzinfo=timezone.utc),
+            raw_file_path="data/raw/test_insert.json",
+            )
+        records.append(record)
+
+    load_market_price_warehouse_records(records)
+
+    latest_date, current_price, volatility_20 = get_rolling_volatility_info(
+        source_name =  "test_source", 
+        symbol =  "TEST_ORCHESTRATION",
+        exchange =  "TEST_EXCHANGE",
+    )
+    assert latest_date == date(2025, 1, 22)
+    assert current_price == Decimal("21")
+    assert volatility_20 == Decimal("22.35")    
+
+
+
+def test_get_rolling_volatility_info_returns_none_for_not_enough_data(
+    test_database,
+) -> None:
+    records = []
+    for i in range (1,21):
+        record =  MarketPriceRecord (
+            source_name = "test_source",
+            symbol = "TEST_ORCHESTRATION",
+            interval = "1day",
+            currency = "USD", 
+            exchange  = "TEST_EXCHANGE",
+            price_date = date(2025, 1, 1) + timedelta(days=i),
+            open_price=Decimal(i),
+            high_price=Decimal(i),
+            low_price=Decimal(i),
+            close_price=Decimal(i),
+            volume=1000,
+            captured_at = datetime(2026, 8, 7, 10, 0, tzinfo=timezone.utc),
+            raw_file_path="data/raw/test_insert.json",
+            )
+        records.append(record)
+
+    load_market_price_warehouse_records(records)
+
+    latest_date, current_price, volatility_20 = get_rolling_volatility_info(
+        source_name =  "test_source", 
+        symbol =  "TEST_ORCHESTRATION",
+        exchange =  "TEST_EXCHANGE",
+    )
+    assert latest_date == date(2025, 1, 21)
+    assert current_price == Decimal("20")
+    assert volatility_20 is None  
+
+
+            
+def test_get_rolling_volatility_info_raises_for_missing_asset(
+    test_database,
+) -> None:
+    records = []
+    for i in range (1,21):
+        record =  MarketPriceRecord (
+            source_name = "test_source",
+            symbol = "TEST_ORCHESTRATION",
+            interval = "1day",
+            currency = "USD", 
+            exchange  = "TEST_EXCHANGE",
+            price_date = date(2025, 1, 1) + timedelta(days=i),
+            open_price=Decimal(i),
+            high_price=Decimal(i),
+            low_price=Decimal(i),
+            close_price=Decimal(i),
+            volume=1000,
+            captured_at = datetime(2026, 8, 7, 10, 0, tzinfo=timezone.utc),
+            raw_file_path="data/raw/test_insert.json",
+            )
+        records.append(record)
+
+    load_market_price_warehouse_records(records)
+
+
+    with pytest.raises(ValueError):
+        get_rolling_volatility_info(
+        source_name =  "test_source", 
+        symbol =  "TEST_ORCHESTRATION",
+        exchange =  "missing",
+        )

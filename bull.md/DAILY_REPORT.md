@@ -178,7 +178,7 @@ Sprint 10 Verified Behavior
 
 Verified no-data incremental run:
 
-ExtractionPlan:load_type = incrementalstart_date = 2026-08-05end_date = 2026-08-05should_extract = True
+ExtractionPlan = incrementalstart_date = 2026-08-05end_date = 2026-08-05should_extract = True
 
 Twelve Data returned:
 
@@ -188,7 +188,7 @@ The pipeline completed without a traceback.
 
 Verified PostgreSQL result:
 
-pipeline_run:run_id = 11status = successrun_type = incrementalrows_extracted = 0rows_inserted = 0rows_rejected = 0error_message = NULL
+pipeline_run = 11status = successrun_type = incrementalrows_extracted = 0rows_inserted = 0rows_rejected = 0error_message = NULL
 
 Verified pipeline state remained unchanged:
 
@@ -951,3 +951,203 @@ Do not begin yet:
 multi-asset coordinationfull transaction redesignconcurrency improvementsschedulingcloud deployment
 
 unless Sprint 13 exposes a correctness requirement that makes one of them necessary.
+
+Date
+
+2026-08-09
+
+Project
+
+Project 3 — Financial Market Data Warehouse
+
+Completed Today
+
+Sprint 13 — Analytical SQL — COMPLETED
+
+Sprint 13 Scope Decision
+
+Closed Sprint 13 after five meaningful analytical features.
+
+A sixth feature was intentionally not added because the sprint goal was to learn a focused set of meaningful analytical SQL concepts rather than create unnecessary helper functions or repetitive analytics.
+
+Analytical Features Completed
+
+get_return_since_date(...)
+
+Business purpose:
+
+calculate return from a requested historical date to the latest available trading observation.
+
+Key behavior:
+
+uses full asset identity: source_name + symbol + exchangevalidates requested start_date against the asset's available historyif start_date is not a trading day, uses the first trading observation on or after itreturns start date, start price, end date, end price and percentage returnrounds return percentage to two decimal placesmissing asset or invalid date range raises ValueError
+
+get_moving_average_info(...)
+
+Business purpose:
+
+provide a latest-market snapshot showing current price relative to important historical moving averages.
+
+Implemented moving averages:
+
+MA20MA50MA100MA150MA200
+
+Key SQL / behavior:
+
+ROW_NUMBER() OVER (...)AVG(...) FILTER (...)COUNT(*)CASE WHENlatest trading observation is included in each moving averagemoving averages with insufficient history return Noneabove_ma_N is True only when current_price > ma_N
+
+get_daily_price_change(...)
+
+Business purpose:
+
+compare the latest trading observation with the immediately preceding trading observation.
+
+Learned and implemented:
+
+LAG()window ORDER BYtrading observations versus calendar days
+
+Returns:
+
+latest_datelatest_priceprevious_dateprevious_closedaily_changedaily_change_pct
+
+Key rule:
+
+LAG operates over trading rows, so gaps in calendar dates do not break previous-observation logic.
+
+A single observation is insufficient history and raises ValueError.
+
+get_distance_from_all_time_high(...)
+
+Business purpose:
+
+show how far the latest close is from the asset's historical all-time-high close.
+
+Learned and implemented:
+
+MAX(close_price) OVER ()aggregate function as a window functionpreserving rows while attaching an aggregate result to each row
+
+Returns:
+
+latest_priceall_time_highdistance_from_athdistance_from_ath_pct
+
+Business convention:
+
+distance is signed0 means the latest price equals the ATHnegative means the latest price is below the ATH
+
+get_rolling_volatility_info(...)
+
+Business purpose:
+
+measure the recent short-term volatility of an asset using the standard deviation of the latest daily returns.
+
+Current return contract:
+
+latest_datecurrent_pricevolatility_20
+
+Implemented analytical flow:
+
+base_data→ previous_price_data→ returns_data→ volatility_data→ latest row
+
+base_data:
+
+loads full_date and close_price for the selected asset.
+
+previous_price_data:
+
+uses LAG(close_price) OVER (ORDER BY full_date ASC) to attach previous_close.
+
+returns_data:
+
+calculates daily percentage return from close_price and previous_close.
+
+volatility_data:
+
+uses a rolling 20-row window:
+
+ROWS BETWEEN 19 PRECEDING AND CURRENT ROW
+
+calculates:
+
+COUNT(daily_return) OVER (...)STDDEV_SAMP(daily_return) OVER (...)
+
+Business rule:
+
+20 daily returns require at least 21 price observations.
+
+If the latest window contains fewer than 20 valid daily returns:
+
+volatility_20 = None
+
+Otherwise volatility_20 is rounded to two decimal places.
+
+The metric remains daily volatility; annualized volatility was intentionally not added in this sprint.
+
+Rolling Volatility Tests Added
+
+Happy path:
+
+21 price observationsclose prices 1 through 21produces exactly 20 daily returnslatest_date = 2025-01-22current_price = 21expected volatility_20 = 22.35
+
+Insufficient-history path:
+
+20 price observationsproduces only 19 daily returnslatest_date = 2025-01-21current_price = 20volatility_20 = None
+
+Missing-asset path:
+
+uses a non-existent exchange as part of the full asset identityexpects ValueError
+
+Sprint 13 SQL Concepts Learned / Practiced
+
+CTEsMINMAXAVGCOUNTORDER BYLIMITCASE WHENFILTERNULL to Python NoneBoolean comparisons in SQLROW_NUMBER()OVER()LAG()LAG offset/default conceptaggregate functions as window functionsMAX(...) OVER ()STDDEV_SAMP()window framesROWS BETWEEN ... PRECEDING AND CURRENT ROWrolling calculationsregular aggregate versus window aggregateORDER BY inside a window versus final query ORDER BYtrading rows versus calendar daysalias scopeGROUP BY row-reduction behaviorbuilding analytical SQL in stages with CTEsenrich rows first, select/filter the latest row afterwards
+
+Sprint 13 Architecture / Business Decisions
+
+All analytics use the complete asset identity:
+
+source_name + symbol + exchange
+
+Input normalization remains:
+
+source_name.strip()symbol.strip().upper()exchange.strip().upper()
+
+No refactor was performed on already completed analytical functions.
+
+Repeated asset lookup logic was intentionally left as-is rather than introducing a premature abstraction.
+
+Sprint 13 was deliberately stopped after five analytical features because the fifth feature introduced genuinely new SQL concepts and no sixth feature was required to satisfy the learning objective.
+
+Current Project Status
+
+Completed:
+
+Sprint 1 — Feasibility, API Fundamentals, and Project DefinitionSprint 2 — Repository Setup and ConfigurationSprint 3 — API ClientSprint 4 — Raw Data LayerSprint 5 — Transformation and NormalizationSprint 6 — ValidationSprint 7 — PostgreSQL Fundamentals and Docker DatabaseSprint 8 — Staging Schema and Initial LoadSprint 9 — Pipeline Run History and StateSprint 10 — Incremental ExtractionSprint 11 — Incremental Upserts and Correction HandlingSprint 12 — Warehouse ModelingSprint 13 — Analytical SQL
+
+Current pipeline / warehouse capability:
+
+Twelve Data API→ raw JSON + metadata→ replay→ transformation to MarketPriceRecord→ validation→ PostgreSQL staging upsert→ warehouse dimensions→ warehouse fact upsert→ pipeline_state→ pipeline_run completion→ reusable analytical SQL over the warehouse
+
+Next Session
+
+Begin the reliability phase of the project:
+
+Reliability, Retries, and Logging.
+
+Primary learning / implementation topics:
+
+transient versus permanent errorssafe retry policyexponential backoffrate-limit handlingstructured operational loggingfailure status recordingtransaction boundariesrun summariessecret-safe logs
+
+The goal of the next phase is to move from:
+
+"the pipeline works"
+
+to:
+
+"the pipeline fails visibly and handles expected operational failures deliberately."
+
+Do not begin yet unless required by correctness:
+
+multi-asset orchestrationconcurrencycloud deploymentlarge refactors of completed analytics
+
+Documentation Note
+
+PROJECT_STATE.md was intentionally not updated in this session. It should be synchronized separately after confirming the desired project-state summary.

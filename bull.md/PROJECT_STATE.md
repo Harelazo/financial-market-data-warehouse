@@ -20,19 +20,37 @@ Current Status
 
 Completed:
 
-Sprint 1 — Feasibility, API Fundamentals, and Project DefinitionSprint 2 — Repository Setup and ConfigurationSprint 3 — API ClientSprint 4 — Raw Data LayerSprint 5 — Transformation and NormalizationSprint 6 — ValidationSprint 7 — PostgreSQL Fundamentals and Docker DatabaseSprint 8 — Staging Schema and Initial LoadSprint 9 — Pipeline Run History and StateSprint 10 — Incremental ExtractionSprint 11 — Incremental Upserts and Correction HandlingSprint 12 — Warehouse Modeling
+Sprint 1 — Feasibility, API Fundamentals, and Project DefinitionSprint 2 — Repository Setup and ConfigurationSprint 3 — API ClientSprint 4 — Raw Data LayerSprint 5 — Transformation and NormalizationSprint 6 — ValidationSprint 7 — PostgreSQL Fundamentals and Docker DatabaseSprint 8 — Staging Schema and Initial LoadSprint 9 — Pipeline Run History and StateSprint 10 — Incremental ExtractionSprint 11 — Incremental Upserts and Correction HandlingSprint 12 — Warehouse Modeling and Warehouse LoadingSprint 13 — Analytical SQL
 
-Next:
+Sprint 13 is complete. It was intentionally closed after five meaningful analytical features rather than adding a sixth feature only for volume.
 
-Sprint 13 — Analytical SQL
+Implemented in Sprint 13:
 
-Implemented in Sprint 12:
+get_return_since_date(...)→ return between the first trading observation on/after a requested date and the latest trading observation
 
-warehouse grain designdim_exchangedim_assetdim_datefact_daily_market_pricesurrogate keysdimension get-or-create loadingfact upsert loadingwarehouse orchestrationmain.py warehouse integrationwarehouse idempotencywarehouse correction handlingwarehouse JOIN verificationfocused PostgreSQL warehouse integration tests
+get_moving_average_info(...)→ latest-price snapshot with MA20 / MA50 / MA100 / MA150 / MA200 and above/below flags
+
+get_daily_price_change(...)→ latest versus previous trading observation using LAG()
+
+get_distance_from_all_time_high(...)→ latest close versus historical closing-price ATH using MAX(...) OVER ()
+
+get_rolling_volatility_info(...)→ latest-date snapshot with current price and 20-return rolling daily volatility→ daily returns are built from LAG(close_price)→ STDDEV_SAMP(...) is calculated over a rolling 20-row window→ volatility_20 is None until 20 non-null daily returns are available
+
+Sprint 13 test coverage includes focused happy-path, insufficient-history, and missing-asset behavior for the new analytical features.
+
+Analytical SQL concepts now practiced:
+
+CTEsMIN / MAX / AVG / COUNTORDER BY / LIMITCASE WHENFILTERNULL handlingROW_NUMBER()LAG()aggregate window functionsSTDDEV_SAMP()window frames with ROWS BETWEEN ... PRECEDING AND CURRENT ROWrolling calculationstrading-row versus calendar-day reasoningquery staging through sequential CTEs
+
+Next planned phase:
+
+Reliability, Retries, and Logging
+
+Roadmap numbering note:The original PROJECT_3_PLAN.md labels Analytical SQL as Sprint 14 and Reliability as Sprint 15. The active project history and DAILY_REPORT use Analytical SQL as Sprint 13. Preserve the active project history; the next substantive phase is Reliability, Retries, and Logging regardless of roadmap-number mismatch.
 
 Not started:
 
-Sprint 13 analytical SQLmulti-asset coordinationfull transaction redesignconcurrency improvementsautomated schedulingcloud deployment
+multi-asset coordinationfull transaction redesignconcurrency improvementsautomated schedulingcloud deployment
 
 Current High-Level Architecture
 
@@ -1256,31 +1274,49 @@ Warehouse orchestration tests verify that individually correct components are co
 
 A star schema makes analytical relationships explicit and prepares the project for reusable SQL analysis.
 
+Additional Key Lessons from Sprint 13
+
+Analytical queries should respect the warehouse grain and full asset identity.
+
+Window functions can enrich rows without collapsing them.
+
+The ORDER BY inside OVER(...) defines analytical row order and is distinct from the final query ordering.
+
+LAG() operates on previous observations in the ordered row set, not necessarily the previous calendar day.
+
+Aggregate window functions such as MAX(...) OVER () preserve rows while attaching historical context.
+
+Rolling calculations use an explicit window frame such as ROWS BETWEEN 19 PRECEDING AND CURRENT ROW.
+
+Twenty daily returns require twenty-one price observations.
+
+STDDEV_SAMP() provides a useful daily-volatility measure over recent returns.
+
+Sequential CTEs are useful when one analytical value depends on another, for example close prices → previous close → daily returns → rolling volatility.
+
 Next Sprint
 
 Begin:
 
-Sprint 13 — Analytical SQL
+Reliability, Retries, and Logging
 
 Goal:
 
-use the completed warehouse to answer meaningful historical market questions with SQL.
+make the existing pipeline more operationally robust without redesigning the entire architecture.
 
-The next session should begin by defining the analytical questions before writing queries.
+Primary learning topics:
 
-Likely learning topics:
-
-analytical query designfact-to-dimension joinsGROUP BYaggregationsdate-based filteringwindow functionsLAG()daily returnsmoving averagesrankingrolling calculationsCTEsSQL views where usefulquery readability and validation
+transient versus permanent failuresretry policyexponential backoffrate-limit handlingstructured operational loggingsecret-safe loggingfailure classificationtransaction boundariesrun summaries
 
 Initial direction:
 
-define useful business / analytical questions→ identify required warehouse grain→ write focused SQL queries→ verify results against known records→ add reusable analytical SQL files→ test important analytical logic→ prepare portfolio-friendly outputs
+identify which current API / pipeline failures are retryable→ define a small retry policy→ add bounded retries and backoff where appropriate→ improve operational logging and failure visibility→ verify pipeline_run success / failure recording remains correct→ test the reliability behavior before moving to broader automated testing
 
 Do not begin yet:
 
-multi-asset coordinationfull transaction redesignconcurrency improvementsschedulingcloud deployment
+multi-asset coordinationlarge refactorsconcurrency improvementsschedulingcloud deployment
 
-unless analytical work exposes a correctness requirement that makes one of them necessary.
+unless reliability work exposes a correctness requirement that makes one of them necessary.
 
 Useful Run Commands
 
