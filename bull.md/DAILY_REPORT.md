@@ -1151,3 +1151,1028 @@ multi-asset orchestrationconcurrencycloud deploymentlarge refactors of completed
 Documentation Note
 
 PROJECT_STATE.md was intentionally not updated in this session. It should be synchronized separately after confirming the desired project-state summary.
+
+# Date
+
+2026-08-12
+
+# Project
+
+Project 3 — Financial Market Data Warehouse
+
+# Completed Today
+
+Reliability, Retries, Logging, and Observability — COMPLETED
+
+## Reliability Phase Scope
+
+Completed the reliability phase that followed Sprint 13 — Analytical SQL.
+
+The goal of this phase was to move the project from:
+
+> the pipeline works
+
+to:
+
+> the pipeline handles expected operational failures deliberately and makes failures visible.
+
+The work focused on:
+
+* transient versus permanent failures
+* safe retry behavior
+* exponential backoff
+* HTTP rate-limit and server-error handling
+* structured operational logging
+* retry observability
+* pipeline success and failure observability
+* secret-safe logging
+* transaction-boundary analysis
+
+Large transaction refactoring, concurrency, scheduling, cloud deployment, and multi-asset orchestration were intentionally not introduced during this phase.
+
+---
+
+# API Reliability and Retry Policy
+
+Updated:
+
+`src/api_client.py`
+
+Extended:
+
+`request_time_series(...)`
+
+with:
+
+```python
+max_attempts: int = 3
+base_delay: float = 1
+```
+
+Added validation:
+
+```python
+if max_attempts < 1:
+    raise ValueError("max_attempts must be at least 1")
+
+if base_delay < 0:
+    raise ValueError("base_delay must not be negative")
+```
+
+## Retryable Network Failures
+
+The API client retries:
+
+* `requests.exceptions.Timeout`
+* `requests.exceptions.ConnectionError`
+
+These failures represent situations where a valid HTTP response may never have been received.
+
+Therefore network-retry logs deliberately do not reference an HTTP status code.
+
+If all attempts fail, the existing:
+
+`TwelveDataConnectionError`
+
+is raised.
+
+---
+
+# Retryable HTTP Failures
+
+Created / used:
+
+```python
+is_retryable_http_status(status_code)
+```
+
+Retryable HTTP statuses are:
+
+```text
+429
+500
+502
+503
+504
+```
+
+Meaning:
+
+* `429` — rate limited
+* `500` — internal server error
+* `502` — bad gateway
+* `503` — service unavailable
+* `504` — gateway timeout
+
+Other HTTP failures such as:
+
+```text
+400
+401
+403
+```
+
+are not retried.
+
+They continue to raise the existing:
+
+`TwelveDataHTTPError`
+
+with the HTTP status preserved in:
+
+```python
+error.status_code
+```
+
+---
+
+# Retry Boundary
+
+The retry loop deliberately surrounds only:
+
+```text
+HTTP request
+→ network failure handling
+→ HTTP status handling
+```
+
+The following remain outside the retry loop:
+
+```text
+JSON parsing
+application-level Twelve Data validation
+response-structure validation
+```
+
+This prevents retries from being applied blindly to permanent or malformed-response failures.
+
+Existing non-retryable behavior remains for:
+
+* `TwelveDataNoDataError`
+* `TwelveDataAPIError`
+* invalid configuration
+* invalid function arguments
+* non-retryable HTTP statuses
+
+---
+
+# Exponential Backoff
+
+Implemented:
+
+```python
+delay = base_delay * (2 ** (attempt - 1))
+```
+
+Example with:
+
+```text
+max_attempts = 4
+base_delay = 1
+```
+
+produces:
+
+```text
+attempt 1 fails → sleep 1
+attempt 2 fails → sleep 2
+attempt 3 fails → sleep 4
+attempt 4 fails → raise
+```
+
+No sleep occurs after the final failed attempt.
+
+---
+
+# Retry Tests
+
+Updated:
+
+`tests/test_api_client.py`
+
+Retry behavior is tested using:
+
+* pytest `monkeypatch`
+* fake response objects
+* fake `requests.get`
+* fake `time.sleep`
+* no real Twelve Data requests
+
+Verified scenarios include:
+
+## Timeout then success
+
+Two transient timeout failures followed by a successful request.
+
+Verified:
+
+```text
+call_count == 3
+successful response returned
+```
+
+## HTTP 503 then success
+
+First request returns:
+
+```text
+503 Service Unavailable
+```
+
+Second request succeeds.
+
+Verified:
+
+```text
+call_count == 2
+successful result returned
+```
+
+## HTTP 401
+
+Verified:
+
+```text
+no retry
+call_count == 1
+TwelveDataHTTPError raised
+status_code == 401
+```
+
+## All Timeout Attempts Fail
+
+Verified:
+
+```text
+max_attempts = 3
+call_count == 3
+TwelveDataConnectionError raised
+```
+
+## Exponential Backoff
+
+Used a fake `time.sleep()` implementation.
+
+Verified with:
+
+```text
+max_attempts = 4
+base_delay = 1
+```
+
+that:
+
+```python
+sleep_calls == [1, 2, 4]
+```
+
+and:
+
+```text
+call_count == 4
+```
+
+before the final `TwelveDataConnectionError`.
+
+---
+
+# Structured Logging
+
+Introduced Python standard-library logging.
+
+No external logging framework was added.
+
+Application-level configuration is defined at the application entry point rather than repeated inside individual modules.
+
+Current basic logging configuration uses:
+
+```python
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+)
+```
+
+Individual modules obtain their logger using:
+
+```python
+logger = logging.getLogger(__name__)
+```
+
+This allows log records to identify their originating module.
+
+---
+
+# Logging Concepts Learned
+
+Covered:
+
+* logger
+* handler
+* formatter
+* log levels
+* `DEBUG`
+* `INFO`
+* `WARNING`
+* `ERROR`
+* `CRITICAL`
+* module-specific loggers using `__name__`
+* parameterized logging using `%s`
+* `logger.exception(...)`
+* traceback logging
+* pytest `caplog`
+
+Operational meaning established:
+
+## DEBUG
+
+Detailed diagnostic information that is useful during investigation but not required during every normal run.
+
+Examples:
+
+* extraction plan details
+* raw replay equality
+
+## INFO
+
+Normal and meaningful pipeline milestones.
+
+Examples:
+
+* database health check passed
+* database initialized
+* extraction completed
+* raw response stored
+* observations transformed
+* validation completed
+* database load completed
+* pipeline completed successfully
+
+## WARNING
+
+Unexpected but recoverable operational conditions.
+
+Examples:
+
+* transient timeout before retry
+* connection failure before retry
+* retryable HTTP status
+* valid request range with no provider data
+
+## ERROR
+
+A final pipeline failure.
+
+The final failure is logged centrally in the pipeline orchestration layer.
+
+## CRITICAL
+
+Learned but intentionally not used for ordinary pipeline failures.
+
+A normal exception is not automatically a critical-system condition.
+
+---
+
+# Main Pipeline Logging
+
+Updated:
+
+`src/main.py`
+
+Operational `print()` statements were replaced with structured logs where appropriate.
+
+Examples of pipeline events now represented through logging include:
+
+```text
+database health check passed
+database initialized
+extraction completed
+raw response stored
+observations transformed
+validation result
+staging-load result
+successful pipeline completion
+no-data completion
+pipeline failure
+```
+
+Some diagnostic information was intentionally assigned to `DEBUG` rather than `INFO`.
+
+Related information was combined where it represented one operational event rather than preserving one log line per previous `print()` statement.
+
+---
+
+# Retry Logging
+
+Updated:
+
+`src/api_client.py`
+
+Every retry that actually occurs produces a `WARNING`.
+
+Timeout retry context includes:
+
+```text
+symbol
+attempt
+max_attempts
+delay
+```
+
+Connection-error retry context includes:
+
+```text
+symbol
+attempt
+max_attempts
+delay
+```
+
+Retryable HTTP context additionally includes:
+
+```text
+status_code
+```
+
+Example operational form:
+
+```text
+Twelve Data returned retryable HTTP status; retrying:
+symbol=AAPL
+status_code=503
+attempt=1/3
+delay=1
+```
+
+Final retry exhaustion is not logged again as an `ERROR` inside the API client.
+
+Instead, the final exception propagates upward.
+
+This avoids unnecessarily duplicating the same final error across multiple application layers.
+
+---
+
+# Secret-Safe Logging
+
+The Twelve Data request parameters contain:
+
+```python
+"apikey": api_key
+```
+
+Therefore the full request parameter dictionary must not be logged.
+
+Safe operational context includes:
+
+```text
+symbol
+interval
+start_date
+end_date
+attempt
+max_attempts
+delay
+status_code
+```
+
+Secrets such as API keys and PostgreSQL passwords must never appear in logs.
+
+---
+
+# Logging Tests with pytest caplog
+
+Learned and used:
+
+`caplog`
+
+This allows tests to verify logging behavior directly.
+
+Covered:
+
+```python
+caplog.records
+caplog.text
+record.levelname
+record.getMessage()
+```
+
+Verified retry logging behavior includes:
+
+HTTP 503 retry:
+
+```text
+exactly one retry warning
+level = WARNING
+symbol=AAPL
+status_code=503
+attempt=1/3
+```
+
+Non-retryable HTTP 401:
+
+```text
+no retry warning generated
+call_count == 1
+```
+
+The tests therefore verify not only retry control flow but also the operational observability contract.
+
+---
+
+# Failure Observability
+
+Updated the general pipeline failure path in:
+
+`src/main.py`
+
+Final pipeline exceptions are logged using:
+
+```python
+logger.exception(...)
+```
+
+The failure log includes operational context such as:
+
+```text
+run_id
+symbol
+interval
+error_type
+error_message
+```
+
+`logger.exception(...)` is deliberately used inside the exception handler because it includes the traceback automatically.
+
+The failure is also persisted through the existing:
+
+`mark_pipeline_run_failed(...)`
+
+The resulting operational contract is:
+
+```text
+transient retryable API failure
+→ WARNING
+
+final pipeline failure
+→ ERROR + traceback
+
+pipeline_run
+→ status = failed + error_message
+```
+
+This keeps transient retry events separate from final pipeline failure.
+
+---
+
+# Success Observability
+
+Added a final successful pipeline summary after:
+
+`mark_pipeline_run_success(...)`
+
+The successful completion log includes:
+
+```text
+run_id
+rows_extracted
+rows_inserted
+rows_updated
+rows_rejected
+```
+
+The success log is deliberately emitted after the run-success database update completes.
+
+This avoids logging:
+
+```text
+Pipeline completed successfully
+```
+
+before the success state has actually been persisted.
+
+---
+
+# No-Data Observability
+
+The existing:
+
+`TwelveDataNoDataError`
+
+continues to represent a valid request for which Twelve Data has no observations.
+
+This remains a successful zero-row run rather than a pipeline failure.
+
+The no-data path now provides:
+
+```text
+WARNING
+→ no market data was available
+
+pipeline_run
+→ success with zero counters
+
+INFO
+→ pipeline completed successfully with no data
+```
+
+The no-data warning includes:
+
+```text
+run_id
+symbol
+interval
+provider error message
+```
+
+The watermark is still not advanced when no new data is available.
+
+---
+
+# Transaction Boundary Analysis
+
+Reviewed the current PostgreSQL implementation in:
+
+`src/database.py`
+
+Confirmed that database helper functions generally create their own connections using:
+
+```python
+with create_connection() as connection:
+```
+
+Therefore individual helper functions currently form independent PostgreSQL transaction boundaries.
+
+Examples include:
+
+```text
+staging load
+warehouse dimension operations
+warehouse fact loading
+pipeline-state operations
+pipeline-run updates
+```
+
+## Current Partial-Failure Risk
+
+A possible failure sequence is:
+
+```text
+staging load succeeds and commits
+→ warehouse loading partially succeeds and commits
+→ later warehouse/state operation fails
+→ pipeline run becomes failed
+```
+
+Because separate helper functions have already committed their work, a later rollback cannot undo previous successful helper calls.
+
+Warehouse loading is particularly granular because dimension and fact helpers currently open separate database connections.
+
+## Existing Mitigation
+
+The current design already provides substantial recovery protection through idempotency.
+
+Staging uses business-key upserts.
+
+Warehouse dimensions use conflict-safe insert/update behavior.
+
+Warehouse facts use conflict-safe upserts.
+
+Incremental extraction deliberately includes an overlap window.
+
+Therefore a later rerun can generally replay already processed observations safely and continue from a partially completed previous run.
+
+## Desired Future Boundary
+
+A stronger future transaction boundary could conceptually group:
+
+```text
+staging load
+warehouse load
+pipeline-state advancement
+```
+
+into one shared database transaction.
+
+The `pipeline_run` lifecycle should remain operationally separate so that:
+
+```text
+run start can be persisted before data processing
+
+and
+
+a failed run can still be persisted after a data transaction rollback
+```
+
+## Decision
+
+A transaction ownership redesign is intentionally deferred.
+
+Implementing a shared transaction would require changing connection ownership across multiple database helpers and would introduce a significant architecture refactor.
+
+The current project is protected by:
+
+```text
+idempotent writes
+incremental overlap
+pipeline-run failure recording
+structured failure logging
+```
+
+Therefore the transaction redesign is not required for the current project scope.
+
+---
+
+# Reliability Phase Verification
+
+After completing the retry, logging and observability changes:
+
+```text
+the full project test suite was executed
+all tests passed
+```
+
+This confirms that the reliability changes did not break the existing:
+
+* API behavior
+* incremental planning
+* database loading
+* warehouse behavior
+* analytical SQL behavior
+
+---
+
+# Reliability Phase Key Lessons
+
+Transient and permanent failures require different control flow.
+
+Retries should be applied narrowly rather than wrapping an entire pipeline.
+
+Network failures and HTTP failures provide different available context.
+
+A network timeout may have no HTTP status code.
+
+HTTP 429 and selected 5xx failures can safely be treated as transient.
+
+Exponential backoff reduces repeated pressure on an unhealthy external service.
+
+No sleep should occur after the final retry attempt.
+
+Logging and exceptions solve different problems:
+
+```text
+exception
+→ controls failure behavior
+
+logging
+→ records operational behavior
+```
+
+`WARNING` is appropriate for a recoverable retry.
+
+`ERROR` is appropriate once the pipeline has actually failed.
+
+Logging the same final exception at every layer can create noisy duplicate errors.
+
+`logger.exception(...)` is useful at the orchestration boundary because it preserves the traceback.
+
+Operational logs should include useful context but must never expose credentials.
+
+pytest `caplog` can verify both that logs are created and that logs are deliberately absent.
+
+Pipeline-run history and logs complement each other:
+
+```text
+pipeline_run
+→ durable business / operational state
+
+logs
+→ execution context and traceback
+```
+
+A transaction boundary is fundamentally a business decision about which changes must succeed or fail together.
+
+Atomicity and idempotency are different reliability tools.
+
+A pipeline can deliberately tolerate partial writes when writes are idempotent and reruns are safe.
+
+---
+
+# Current Project Status
+
+Completed:
+
+* Sprint 1 — Feasibility, API Fundamentals, and Project Definition
+* Sprint 2 — Repository Setup and Configuration
+* Sprint 3 — API Client
+* Sprint 4 — Raw Data Layer
+* Sprint 5 — Transformation and Normalization
+* Sprint 6 — Validation
+* Sprint 7 — PostgreSQL Fundamentals and Docker Database
+* Sprint 8 — Staging Schema and Initial Load
+* Sprint 9 — Pipeline Run History and State
+* Sprint 10 — Incremental Extraction
+* Sprint 11 — Incremental Upserts and Correction Handling
+* Sprint 12 — Warehouse Modeling
+* Sprint 13 — Analytical SQL
+* Reliability, Retries, Logging, and Observability
+
+Current pipeline capability:
+
+```text
+Twelve Data API
+→ safe HTTP/network retry policy
+→ exponential backoff
+→ raw JSON + metadata
+→ replay
+→ transformation to MarketPriceRecord
+→ validation
+→ PostgreSQL staging upsert
+→ warehouse dimensions
+→ warehouse fact upsert
+→ pipeline_state
+→ pipeline_run completion
+→ structured success/failure logging
+→ reusable analytical SQL
+```
+
+---
+
+# Known Limitations / Deferred Work
+
+The pipeline currently operates around a hard-coded primary ticker rather than a user-selected ticker.
+
+Multi-asset orchestration has not yet been implemented.
+
+Database helper functions still own separate connections and transaction boundaries.
+
+A shared staging + warehouse + pipeline-state transaction is intentionally deferred.
+
+Warehouse loading currently opens multiple PostgreSQL connections.
+
+Concurrency is intentionally not implemented.
+
+Scheduling has not yet been implemented.
+
+The Python application itself has not yet been containerized.
+
+Cloud deployment is outside the current project scope.
+
+Integration tests currently rely on the locally available PostgreSQL test database rather than an automatically provisioned disposable test environment.
+
+---
+
+# Updated Remaining Roadmap
+
+The remaining project roadmap has been reviewed against the system that now exists.
+
+Future work should prioritize completing a coherent Data Engineering system rather than adding technologies or features only for breadth.
+
+## Sprint 16 — Testing Gaps
+
+Perform a testing gap analysis across the completed pipeline.
+
+Add only missing tests that protect critical behavior.
+
+Primary areas:
+
+* pipeline orchestration
+* failure paths
+* no-data behavior
+* incremental state advancement
+* critical integration behavior
+
+Do not add transaction-redesign tests for architecture that has intentionally been deferred.
+
+## Sprint 17 — Containerize the Pipeline
+
+Containerize the Python application in addition to PostgreSQL.
+
+Learn and implement:
+
+* Dockerfile
+* application image
+* Docker build context
+* environment variables
+* container networking
+* Docker Compose application + database
+* startup dependencies
+
+Keep deployment local and simple.
+
+Do not introduce Kubernetes or cloud infrastructure.
+
+## Sprint 18 — Dynamic Ticker and User-Facing Analytics
+
+Remove the hard-coded ticker as the primary user interaction.
+
+Allow the user to provide a stock ticker.
+
+Expected behavior:
+
+```text
+user enters ticker
+→ determine full or incremental extraction
+→ run the existing pipeline
+→ load / update warehouse data
+→ run the existing analytical SQL
+→ display a useful analytical summary
+```
+
+A new ticker should be capable of receiving a full historical load.
+
+An already known ticker should use the existing incremental state model.
+
+Handle clearly:
+
+* invalid ticker
+* no provider data
+* insufficient analytical history
+
+Reuse the five analytical features already implemented rather than adding unnecessary new analytics.
+
+## Sprint 19 — Multi-Asset Sequential Execution
+
+Extend the dynamic-ticker design to support multiple requested assets.
+
+Run assets sequentially.
+
+Maintain independent pipeline state per asset.
+
+Define the desired failure behavior when one asset fails.
+
+Do not introduce concurrency.
+
+## Sprint 20 — Scheduling
+
+Add automated execution.
+
+Learn:
+
+* scheduler responsibility
+* job-level retries versus HTTP retries
+* cadence
+* timezone behavior
+* missed runs
+* manual versus scheduled execution
+
+Prefer the simplest solution that satisfies the project requirements.
+
+Airflow remains optional and should only be introduced if a concrete need justifies its complexity.
+
+## Sprint 21 — Portfolio Demonstration
+
+Create a concise demonstration of the completed system.
+
+Include:
+
+* architecture diagram
+* warehouse schema diagram
+* example pipeline-run output
+* example new-ticker/full-load flow
+* example incremental flow
+* selected analytical outputs
+
+Avoid turning this into another chart-heavy reporting project.
+
+## Sprint 22 — Documentation and Final Polish
+
+Create a complete README and final repository presentation.
+
+Document:
+
+* project purpose
+* architecture
+* setup
+* Docker execution
+* incremental loading
+* watermark behavior
+* overlap strategy
+* idempotent upserts
+* retries and backoff
+* raw-data preservation
+* warehouse model
+* analytical capabilities
+* dynamic ticker usage
+* testing
+* scheduling
+
+Perform a final clean-environment run and repository cleanup.
+
+---
+
+# Next Session
+
+Begin Sprint 16 — Testing Gaps.
+
+Start with a testing gap analysis rather than immediately writing additional tests.
+
+Map the completed system against existing coverage and identify only behavior whose failure would materially affect pipeline correctness.
+
+Do not begin yet:
+
+* transaction ownership redesign
+* concurrency
+* cloud deployment
+* Kubernetes
+* large analytical expansion
+* unnecessary framework adoption
