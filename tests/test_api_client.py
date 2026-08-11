@@ -62,6 +62,7 @@ def test_request_time_series_retries_timeout_then_succeeds(
 
 def test_request_time_series_retries_http_503_then_succeeds(
     monkeypatch,
+    caplog,
 ) -> None:
     call_count = 0
 
@@ -115,12 +116,22 @@ def test_request_time_series_retries_http_503_then_succeeds(
         base_delay=0,
     )
 
+    assert len(caplog.records) == 1
+
+    record = caplog.records[0]
+
+    assert record.levelname == "WARNING"
+    assert "retryable HTTP status" in record.getMessage()
+    assert "symbol=AAPL" in record.getMessage()
+    assert "status_code=503" in record.getMessage()
+    assert "attempt=1/3" in record.getMessage()
+
     assert result == expected_data
     assert call_count == 2
 
-
 def test_request_time_series_does_not_retry_http_401(
     monkeypatch,
+    caplog,
 ) -> None:
     call_count = 0
 
@@ -156,9 +167,10 @@ def test_request_time_series_does_not_retry_http_401(
             base_delay=0,
         )
 
+    assert len(caplog.records) == 0
     assert error_info.value.status_code == 401
     assert call_count == 1
-
+    
 def test_request_time_series_raises_after_all_timeout_attempts(
     monkeypatch,
 ) -> None:

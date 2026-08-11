@@ -3,12 +3,13 @@
 # source .venv/bin/activate
 # docker compose exec database psql -U harry -d financial_market_db
 
+import logging
 from datetime import datetime, timezone, date
 from src.api_client import (
     request_time_series,
     TwelveDataNoDataError,
 )
-from src.raw_storage import( 
+from src.raw_storage import(
     store_raw_response,
     load_raw_response,
     build_raw_metadata_path
@@ -35,32 +36,40 @@ from src.incremental import(
     build_extraction_plan,
 )
 
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
+)
+
+logger = logging.getLogger(__name__)
+
+
 def main() -> None:
     symbol = "AAPL"
-    interval = "1day" 
-    
+    interval = "1day"
+
     database_is_available = check_database_connection()
 
     if not database_is_available:
         raise RuntimeError("Database health check failed")
 
-    print("Database connection successful: True")
+    logger.info("Database health check passed")
 
     initialize_database()
-    print("Database initialized successfully")
+    logger.info("Database initialized successfully")
 
-    run_id: int | None = None  
+    run_id: int | None = None
     rows_extracted = 0
     rows_inserted = 0
     rows_updated = 0
     rows_rejected = 0
 
-
-    pipeline_state = get_pipeline_state(source_name= "twelve_data",symbol= symbol, interval= interval)
+    pipeline_state = get_pipeline_state(source_name="twelve_data", symbol=symbol, interval=interval)
     if pipeline_state is None:
-            last_successful_date = None
+        last_successful_date = None
     else:
-            last_successful_date = pipeline_state.last_successful_date
+        last_successful_date = pipeline_state.last_successful_date
+
     extraction_plan = build_extraction_plan(
         last_successful_date=last_successful_date,
         full_load_start_date=date(2021, 1, 1),
@@ -68,21 +77,28 @@ def main() -> None:
         overlap_days=3,
     )
 
+    logger.debug("Extraction plan: %s", extraction_plan)
 
-    print(extraction_plan)
     try:
+        run_id = start_pipeline_run(
+            run_type=extraction_plan.load_type,
+            requested_assets=(symbol,),
+            started_at=datetime.now(timezone.utc),
+        )
 
-        run_id = start_pipeline_run(run_type=extraction_plan.load_type,requested_assets=(symbol,),started_at=datetime.now(timezone.utc),)
-   
         if not extraction_plan.should_extract:
-            print("No market data extraction is required")
+            logger.info(
+                "No market data extraction required: symbol=%s interval=%s",
+                symbol,
+                interval,
+            )
 
             mark_pipeline_run_success(
                 run_id=run_id,
                 finished_at=datetime.now(timezone.utc),
                 rows_extracted=0,
                 rows_inserted=0,
-                rows_updated = 0,
+                rows_updated=0,
                 rows_rejected=0,
             )
             return
@@ -91,43 +107,59 @@ def main() -> None:
             symbol=symbol,
             interval=interval,
             start_date=extraction_plan.start_date,
-            end_date= extraction_plan.end_date
+            end_date=extraction_plan.end_date,
         )
         rows_extracted = len(data["values"])
-        print("Financial Market Data Warehouse started successfully")
-        print(f"Symbol: {data['meta']['symbol']}")
-        print(f"Status: {data['status']}")
-        print(f"Observations: {len(data['values'])}")
+
+        logger.info(
+            "Market data extraction succeeded: symbol=%s status=%s observations=%s",
+            data["meta"]["symbol"],
+            data["status"],
+            rows_extracted,
+        )
+
         output_path = store_raw_response(
             data=data,
             symbol=symbol,
             interval=interval,
         )
-        print(f"Raw response saved to: {output_path}")
+        logger.info("Raw response saved: path=%s", output_path)
+
         loaded_data = load_raw_response(output_path)
-        print(f"Replay matches original: {loaded_data == data}")
+        logger.debug("Raw replay matches original: %s", loaded_data == data)
 
         metadata_path = build_raw_metadata_path(output_path)
         ingestion_metadata = load_raw_response(metadata_path)
-        
+
         records = transform_time_series_response(
-        data=loaded_data,
-        ingestion_metadata = ingestion_metadata
-    )   
-        validation_issues = validate_market_price_records(records=records,current_date=date.today(),)
-        print(f"Observations transformed: {len(records)}")
-        print(f"Validation issues: {len(validation_issues)}")
+            data=loaded_data,
+            ingestion_metadata=ingestion_metadata,
+        )
+        logger.info("Market data transformed: records=%s", len(records))
+
+        validation_issues = validate_market_price_records(
+            records=records,
+            current_date=date.today(),
+        )
         rows_rejected = len(validation_issues)
 
         if validation_issues:
-            print(validation_issues[0])
+            logger.error(
+                "Market-price validation failed: issues=%s first_issue=%s",
+                rows_rejected,
+                validation_issues[0],
+            )
             raise RuntimeError("Market-price validation failed")
-                    
-        rows_inserted, rows_updated = load_market_price_records(records)
 
-        print(f"Market-price records inserted: {rows_inserted}")
-        print(f"Market-price records updated: {rows_updated}")
-        
+        logger.info("Market-price validation passed: issues=0")
+
+        rows_inserted, rows_updated = load_market_price_records(records)
+        logger.info(
+            "Market-price staging load completed: inserted=%s updated=%s",
+            rows_inserted,
+            rows_updated,
+        )
+
         load_market_price_warehouse_records(records)
 
         latest_stored_date = get_latest_market_price_date(
@@ -156,7 +188,13 @@ def main() -> None:
                 "No-data response occurred before a pipeline run was created"
             ) from error
 
-        print(f"No market data was available: {error}")
+        logger.warning(
+            "No market data available: run_id=%s symbol=%s interval=%s error_message=%s",
+            run_id,
+            symbol,
+            interval,
+            str(error),
+        )
 
         mark_pipeline_run_success(
             run_id=run_id,
@@ -167,17 +205,31 @@ def main() -> None:
             rows_rejected=0,
         )
 
+        logger.info(
+            "Pipeline completed successfully with no data: run_id=%s",
+            run_id,
+        )
     except Exception as error:
         if run_id is not None:
+            logger.exception(
+                "Pipeline failed: run_id=%s symbol=%s interval=%s error_type=%s error_message=%s",
+                run_id,
+                symbol,
+                interval,
+                type(error).__name__,
+                str(error),
+            )
+
             mark_pipeline_run_failed(
                 run_id=run_id,
                 finished_at=datetime.now(timezone.utc),
                 error_message=str(error),
                 rows_extracted=rows_extracted,
                 rows_inserted=rows_inserted,
-                rows_updated= rows_updated,
+                rows_updated=rows_updated,
                 rows_rejected=rows_rejected,
             )
+
         raise
 
     else:
@@ -189,15 +241,20 @@ def main() -> None:
             finished_at=datetime.now(timezone.utc),
             rows_extracted=rows_extracted,
             rows_inserted=rows_inserted,
-            rows_updated= rows_updated,
+            rows_updated=rows_updated,
             rows_rejected=rows_rejected,
         )
+        logger.info(
+            "Pipeline completed successfully: "
+            "run_id=%s rows_extracted=%s rows_inserted=%s "
+            "rows_updated=%s rows_rejected=%s",
+            run_id,
+            rows_extracted,
+            rows_inserted,
+            rows_updated,
+            rows_rejected,
+)
 
 
 if __name__ == "__main__":
     main()
-
-
-
-
-
