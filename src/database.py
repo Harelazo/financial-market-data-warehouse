@@ -860,3 +860,39 @@ def load_market_price_warehouse_records(
 
 
 
+def get_asset_exchange(
+    source_name: str,
+    symbol: str,
+) -> str | None:
+    if not isinstance(source_name, str) or not source_name.strip():
+        raise ValueError("source_name must be a non-empty string")
+
+    if not isinstance(symbol, str) or not symbol.strip():
+        raise ValueError("symbol must be a non-empty string")
+
+    clean_source_name = source_name.strip()
+    clean_symbol = symbol.strip().upper()
+
+    select_query = """
+        SELECT e.exchange_name
+        FROM market_data.dim_asset AS a
+        JOIN market_data.dim_exchange AS e
+            ON a.exchange_key = e.exchange_key
+        WHERE a.source_name = %s
+          AND a.symbol = %s;
+    """
+
+    values = (
+        clean_source_name,
+        clean_symbol,
+    )
+
+    with create_connection() as connection:
+        with connection.cursor() as cursor:
+            cursor.execute(select_query, values)
+            row = cursor.fetchone()
+
+    if row is None:
+        return None
+
+    return row[0]

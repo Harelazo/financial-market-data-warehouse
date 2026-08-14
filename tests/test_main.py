@@ -1,6 +1,6 @@
 #     pytest tests/test_main.py -v
-
-
+#         docker compose run --rm --build pipeline python -m src.main AAPL --start-date 2021-01-04
+from decimal import Decimal
 from datetime import datetime, timezone, date
 from unittest.mock import Mock, ANY
 import pytest
@@ -9,7 +9,7 @@ from src.incremental import ExtractionPlan
 from src.api_client import(
     TwelveDataNoDataError
 )
-
+import src.analytics as analytics_module
 from src.database import (
     start_pipeline_run,
     save_pipeline_state,
@@ -162,7 +162,8 @@ def test_main_successful_pipeline_run(monkeypatch):
         mark_failed_mock,
     )
 
-    main_module.main()
+    main_module.run_pipeline("AAPL")
+
 
     load_warehouse_mock.assert_called_once_with(records)
 
@@ -336,7 +337,8 @@ def test_main_failure_does_not_advance_state(monkeypatch):
     )
 
     with pytest.raises(RuntimeError):
-        main_module.main()
+        main_module.run_pipeline("AAPL")
+
 
     mark_failed_mock.assert_called_once_with(
                 run_id=run_id,
@@ -490,7 +492,8 @@ def test_main_no_data_marks_run_success_without_advancing_state(monkeypatch):
         mark_failed_mock,
     )
 
-    main_module.main()
+    main_module.run_pipeline("AAPL")
+
 
     mark_success_mock.assert_called_once_with(
         run_id=run_id,
@@ -575,7 +578,8 @@ def test_main_no_work_skips_extraction(monkeypatch):
         mark_failed_mock,
     )
 
-    main_module.main()
+    main_module.run_pipeline("AAPL")
+
 
     mark_success_mock.assert_called_once_with(
         run_id=run_id,
@@ -646,3 +650,330 @@ def test_pipeline_state_cannot_move_backwards(test_database):
     assert state_after is not None
     assert state_after.last_successful_date == current_date
     assert state_after.last_successful_run_id == first_run_id
+
+def test_run_pipeline_normalizes_symbol(monkeypatch):
+    extraction_plan = ExtractionPlan(
+        load_type="full",
+        start_date=date(2021, 1, 1),
+        end_date=date(2026, 8, 14),
+        should_extract=False,
+    )
+
+    run_id = 123
+
+    check_database_connection_mock = Mock(return_value=True)
+    initialize_database_mock = Mock()
+    get_pipeline_state_mock = Mock(return_value=None)
+    build_extraction_plan_mock = Mock(return_value=extraction_plan)
+    start_pipeline_run_mock = Mock(return_value=run_id)
+    mark_success_mock = Mock()
+
+    monkeypatch.setattr(
+        main_module,
+        "check_database_connection",
+        check_database_connection_mock,
+    )
+    monkeypatch.setattr(
+        main_module,
+        "initialize_database",
+        initialize_database_mock,
+    )
+    monkeypatch.setattr(
+        main_module,
+        "get_pipeline_state",
+        get_pipeline_state_mock,
+    )
+    monkeypatch.setattr(
+        main_module,
+        "build_extraction_plan",
+        build_extraction_plan_mock,
+    )
+    monkeypatch.setattr(
+        main_module,
+        "start_pipeline_run",
+        start_pipeline_run_mock,
+    )
+    monkeypatch.setattr(
+        main_module,
+        "mark_pipeline_run_success",
+        mark_success_mock,
+    )
+
+    main_module.run_pipeline("  aapl  ")
+
+    get_pipeline_state_mock.assert_called_once_with(
+        source_name="twelve_data",
+        symbol="AAPL",
+        interval="1day",
+    )
+
+    start_pipeline_run_mock.assert_called_once_with(
+        run_type="full",
+        requested_assets=("AAPL",),
+        started_at=ANY,
+    )
+def test_new_symbol_uses_full_load(monkeypatch):
+    extraction_plan = ExtractionPlan(
+        load_type="full",
+        start_date=date(2021, 1, 1),
+        end_date=date(2026, 8, 14),
+        should_extract=False,
+    )
+
+    run_id = 123
+
+    check_database_connection_mock = Mock(return_value=True)
+    initialize_database_mock = Mock()
+    get_pipeline_state_mock = Mock(return_value=None)
+    build_extraction_plan_mock = Mock(return_value=extraction_plan)
+    start_pipeline_run_mock = Mock(return_value=run_id)
+    mark_success_mock = Mock()
+
+    monkeypatch.setattr(
+        main_module,
+        "check_database_connection",
+        check_database_connection_mock,
+    )
+    monkeypatch.setattr(
+        main_module,
+        "initialize_database",
+        initialize_database_mock,
+    )
+    monkeypatch.setattr(
+        main_module,
+        "get_pipeline_state",
+        get_pipeline_state_mock,
+    )
+    monkeypatch.setattr(
+        main_module,
+        "build_extraction_plan",
+        build_extraction_plan_mock,
+    )
+    monkeypatch.setattr(
+        main_module,
+        "start_pipeline_run",
+        start_pipeline_run_mock,
+    )
+    monkeypatch.setattr(
+        main_module,
+        "mark_pipeline_run_success",
+        mark_success_mock,
+    )
+
+    main_module.run_pipeline("MSFT")
+
+    get_pipeline_state_mock.assert_called_once_with(
+        source_name="twelve_data",
+        symbol="MSFT",
+        interval="1day",
+    )
+
+    build_extraction_plan_mock.assert_called_once_with(
+        last_successful_date=None,
+        full_load_start_date=date(2021, 1, 1),
+        end_date=ANY,
+        overlap_days=3,
+    )
+
+    start_pipeline_run_mock.assert_called_once_with(
+        run_type="full",
+        requested_assets=("MSFT",),
+        started_at=ANY,
+    )
+def test_existing_symbol_uses_incremental_load(monkeypatch):
+    last_successful_date = date(2026, 8, 13)
+
+    pipeline_state = Mock(
+        last_successful_date=last_successful_date,
+    )
+
+    extraction_plan = ExtractionPlan(
+        load_type="incremental",
+        start_date=date(2026, 8, 10),
+        end_date=date(2026, 8, 14),
+        should_extract=False,
+    )
+
+    run_id = 123
+
+    check_database_connection_mock = Mock(return_value=True)
+    initialize_database_mock = Mock()
+    get_pipeline_state_mock = Mock(return_value=pipeline_state)
+    build_extraction_plan_mock = Mock(return_value=extraction_plan)
+    start_pipeline_run_mock = Mock(return_value=run_id)
+    mark_success_mock = Mock()
+
+    monkeypatch.setattr(
+        main_module,
+        "check_database_connection",
+        check_database_connection_mock,
+    )
+    monkeypatch.setattr(
+        main_module,
+        "initialize_database",
+        initialize_database_mock,
+    )
+    monkeypatch.setattr(
+        main_module,
+        "get_pipeline_state",
+        get_pipeline_state_mock,
+    )
+    monkeypatch.setattr(
+        main_module,
+        "build_extraction_plan",
+        build_extraction_plan_mock,
+    )
+    monkeypatch.setattr(
+        main_module,
+        "start_pipeline_run",
+        start_pipeline_run_mock,
+    )
+    monkeypatch.setattr(
+        main_module,
+        "mark_pipeline_run_success",
+        mark_success_mock,
+    )
+
+    main_module.run_pipeline("AAPL")
+
+    get_pipeline_state_mock.assert_called_once_with(
+        source_name="twelve_data",
+        symbol="AAPL",
+        interval="1day",
+    )
+
+    build_extraction_plan_mock.assert_called_once_with(
+        last_successful_date=last_successful_date,
+        full_load_start_date=date(2021, 1, 1),
+        end_date=ANY,
+        overlap_days=3,
+    )
+
+    start_pipeline_run_mock.assert_called_once_with(
+        run_type="incremental",
+        requested_assets=("AAPL",),
+        started_at=ANY,
+    )
+def test_get_market_analytics_combines_all_analytics(monkeypatch):
+    return_since_date_result = (
+        date(2025, 1, 2),
+        Decimal("100.00"),
+        date(2026, 8, 13),
+        Decimal("150.00"),
+        Decimal("50.00"),
+    )
+
+    moving_average_result = (
+        date(2026, 8, 13),
+        Decimal("150.00"),
+        Decimal("145.00"),
+        True,
+        Decimal("140.00"),
+        True,
+        Decimal("135.00"),
+        True,
+        Decimal("130.00"),
+        True,
+        Decimal("125.00"),
+        True,
+    )
+
+    daily_change_result = (
+        date(2026, 8, 13),
+        Decimal("150.00"),
+        date(2026, 8, 12),
+        Decimal("148.00"),
+        Decimal("2.00"),
+        Decimal("1.35"),
+    )
+
+    ath_result = (
+        Decimal("150.00"),
+        Decimal("160.00"),
+        Decimal("-10.00"),
+        Decimal("-6.25"),
+    )
+
+    volatility_result = (
+        date(2026, 8, 13),
+        Decimal("150.00"),
+        Decimal("2.45"),
+    )
+
+    return_mock = Mock(return_value=return_since_date_result)
+    moving_average_mock = Mock(return_value=moving_average_result)
+    daily_change_mock = Mock(return_value=daily_change_result)
+    ath_mock = Mock(return_value=ath_result)
+    volatility_mock = Mock(return_value=volatility_result)
+
+    monkeypatch.setattr(
+        analytics_module,
+        "get_return_since_date",
+        return_mock,
+    )
+    monkeypatch.setattr(
+        analytics_module,
+        "get_moving_average_info",
+        moving_average_mock,
+    )
+    monkeypatch.setattr(
+        analytics_module,
+        "get_daily_price_change",
+        daily_change_mock,
+    )
+    monkeypatch.setattr(
+        analytics_module,
+        "get_distance_from_all_time_high",
+        ath_mock,
+    )
+    monkeypatch.setattr(
+        analytics_module,
+        "get_rolling_volatility_info",
+        volatility_mock,
+    )
+
+    result = analytics_module.get_market_analytics(
+        source_name="twelve_data",
+        symbol="AAPL",
+        exchange="NASDAQ",
+        start_date=date(2025, 1, 1),
+    )
+
+    assert result == analytics_module.MarketAnalytics(
+        return_since_date=return_since_date_result,
+        moving_average_info=moving_average_result,
+        daily_change_info=daily_change_result,
+        all_time_high_info=ath_result,
+        volatility_info=volatility_result,
+    )
+
+    return_mock.assert_called_once_with(
+        source_name="twelve_data",
+        symbol="AAPL",
+        exchange="NASDAQ",
+        start_date=date(2025, 1, 1),
+    )
+
+    moving_average_mock.assert_called_once_with(
+        source_name="twelve_data",
+        symbol="AAPL",
+        exchange="NASDAQ",
+    )
+
+    daily_change_mock.assert_called_once_with(
+        source_name="twelve_data",
+        symbol="AAPL",
+        exchange="NASDAQ",
+    )
+
+    ath_mock.assert_called_once_with(
+        source_name="twelve_data",
+        symbol="AAPL",
+        exchange="NASDAQ",
+    )
+
+    volatility_mock.assert_called_once_with(
+        source_name="twelve_data",
+        symbol="AAPL",
+        exchange="NASDAQ",
+    )

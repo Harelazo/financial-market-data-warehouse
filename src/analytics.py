@@ -1,6 +1,6 @@
 from datetime import date
 from decimal import Decimal
-
+from dataclasses import dataclass
 from src.database import create_connection
 
 
@@ -534,3 +534,48 @@ def get_rolling_volatility_info(
                 raise ValueError("Request failed")
 
             return row
+
+
+@dataclass
+class MarketAnalytics:
+    return_since_date: object
+    moving_average_info: object
+    daily_change_info: object
+    all_time_high_info: object
+    volatility_info: object
+
+
+def get_market_analytics(
+    source_name: str,
+    symbol: str,
+    exchange: str,
+    start_date: date,
+) -> MarketAnalytics:
+    return MarketAnalytics(
+        return_since_date=get_return_since_date(
+            source_name=source_name,
+            symbol=symbol,
+            exchange=exchange,
+            start_date=start_date,
+        ),
+        moving_average_info=get_moving_average_info(
+            source_name=source_name,
+            symbol=symbol,
+            exchange=exchange,
+        ),
+        daily_change_info=get_daily_price_change(
+            source_name=source_name,
+            symbol=symbol,
+            exchange=exchange,
+        ),
+        all_time_high_info=get_distance_from_all_time_high(
+            source_name=source_name,
+            symbol=symbol,
+            exchange=exchange,
+        ),
+        volatility_info=get_rolling_volatility_info(
+            source_name=source_name,
+            symbol=symbol,
+            exchange=exchange,
+        ),
+    )
