@@ -6,7 +6,7 @@ Project 3 — Financial Market Data Warehouse
 
 ## Last Updated
 
-2026-08-13
+2026-08-14
 
 ---
 
@@ -29,16 +29,15 @@ Completed:
 * Sprint 13 — Analytical SQL
 * Reliability, Retries, Logging, and Observability
 * Sprint 16 — Testing Gaps
+* Sprint 17 — Containerize the Pipeline
 
 Next:
 
-**Sprint 17 — Containerize the Pipeline**
+**Sprint 18 — Dynamic Ticker + User-Facing Analytics**
 
 ---
 
-# Major Project Milestones
-
-## Core Pipeline
+# Core Pipeline
 
 Implemented end-to-end flow:
 
@@ -68,11 +67,13 @@ Dynamic ticker support is planned for Sprint 18.
 
 ---
 
-## Incremental Loading
+# Incremental Loading
 
 Implemented watermark-based incremental extraction using:
 
-`pipeline_state.last_successful_date`
+```text
+pipeline_state.last_successful_date
+```
 
 Current configuration:
 
@@ -96,7 +97,7 @@ pipeline watermark
 
 ---
 
-## Warehouse
+# Warehouse
 
 Implemented:
 
@@ -109,7 +110,7 @@ Warehouse loading is idempotent and supports provider corrections without creati
 
 ---
 
-## Analytical SQL
+# Analytical SQL
 
 Sprint 13 was intentionally closed after five meaningful analytical features:
 
@@ -175,119 +176,386 @@ A transaction redesign would require disproportionate architectural change at th
 
 # Sprint 16 — Testing Gaps
 
-Completed a focused Testing Gap Analysis before adding tests.
+Completed a focused Testing Gap Analysis.
 
-Existing coverage was already strong around:
+The sprint deliberately added only five high-value tests:
 
-* API retry behavior
-* incremental extraction planning
-* staging upserts
-* warehouse loading
-* provider corrections
-* analytical SQL
+1. successful `main()` orchestration
+2. failure does not advance state
+3. no-data successful empty run
+4. no-work skips extraction
+5. pipeline state cannot move backwards
 
-The main missing area was top-level orchestration in `main.py`.
-
-The sprint deliberately added only **five high-value tests**.
-
-## Tests Added
-
-### 1. Successful Pipeline Orchestration
-
-Verifies:
+Important behavior protected:
 
 ```text
-successful processing
-→ warehouse load
-→ latest confirmed stored date
-→ state advancement
-→ run marked successful
-```
+successful run
+→ state advances only to confirmed stored data
 
-The state is advanced using the latest date actually confirmed in PostgreSQL rather than blindly using the extraction request end date.
+failed run
+→ state does not advance
 
-### 2. Failure Does Not Advance State
-
-Simulates a staging failure.
-
-Verifies:
-
-```text
-failure
-→ exception propagates
-→ run marked failed
-→ state not advanced
-→ success not recorded
-→ warehouse load not executed
-```
-
-### 3. No-Data Path
-
-Simulates `TwelveDataNoDataError`.
-
-Verifies:
-
-```text
-no provider observations
+no-data / no-work
 → successful zero-row run
-→ no state advancement
-→ no staging / warehouse work
-→ not treated as pipeline failure
+→ state does not advance
+
+older watermark
+→ cannot replace newer watermark
 ```
 
-### 4. No-Work Path
+Historical observations may still be re-read and updated through `overlap_days`.
 
-Uses:
-
-```text
-should_extract = False
-```
-
-Verifies:
-
-```text
-no API call
-→ successful zero-row run
-→ no state advancement
-```
-
-### 5. Pipeline State Cannot Move Backwards
-
-Integration test against PostgreSQL.
-
-Verifies that an existing watermark cannot be replaced with an older successful date.
-
-Historical data may still be re-read and corrected through `overlap_days`; this protection applies only to the pipeline progress watermark.
-
-All five new tests were run successfully during the sprint.
+All tests passed.
 
 ---
 
-# Testing Concepts Practiced
+# Sprint 17 — Containerize the Pipeline
 
-Learned and used:
+Goal:
 
-* unit vs integration vs orchestration testing
-* test doubles
-* `Mock`
-* `monkeypatch`
-* `return_value`
-* `side_effect`
-* `pytest.raises`
-* `ANY`
-* positive assertions
-* negative assertions
+Run both the Python pipeline and PostgreSQL through Docker Compose without changing pipeline business logic.
 
-Key testing principle:
+## Dockerfile
+
+Added a Dockerfile for the Python application.
+
+The application image:
 
 ```text
-Do not maximize test count or coverage for its own sake.
-
-Protect important correctness,
-business and reliability contracts.
+starts from Python 3.14 slim
+→ uses /app as working directory
+→ installs requirements.txt dependencies
+→ copies src/
+→ runs python -m src.main
 ```
 
-Sprint 16 is complete.
+The pipeline was successfully built into a Docker image.
+
+A direct container run confirmed that:
+
+```text
+image builds correctly
+→ src.main starts correctly
+→ application configuration is read from environment variables
+```
+
+The initial direct run failed only because PostgreSQL environment variables had not yet been injected into the standalone container, which was expected.
+
+---
+
+## .dockerignore
+
+Added `.dockerignore`.
+
+Excluded unnecessary or sensitive files from the Docker build context, including:
+
+```text
+.env
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.git/
+.gitignore
+data/raw/
+```
+
+Important distinction:
+
+```text
+.gitignore
+→ controls Git tracking
+
+.dockerignore
+→ controls Docker build context
+```
+
+Secrets are not baked into the application image.
+
+---
+
+## Docker Compose Application Service
+
+The existing `compose.yaml` already contained the PostgreSQL `database` service.
+
+Added a Python `pipeline` service.
+
+Current architecture:
+
+```text
+Docker Compose
+│
+├── pipeline
+│   └── Python application
+│
+└── database
+    └── PostgreSQL
+```
+
+The pipeline image is built from the local Dockerfile using:
+
+```text
+build: .
+```
+
+---
+
+## Environment Variables
+
+The pipeline service loads runtime configuration from `.env`.
+
+Sensitive values remain outside Git.
+
+The application continues using its existing configuration layer:
+
+```text
+os.getenv(...)
+```
+
+No Docker-specific logic was added to pipeline business logic.
+
+Important networking override:
+
+```text
+POSTGRES_HOST=database
+POSTGRES_PORT=5432
+```
+
+When Python runs directly on the host:
+
+```text
+localhost:5432
+```
+
+When Python runs inside Docker Compose:
+
+```text
+database:5432
+```
+
+The service name `database` acts as the PostgreSQL hostname inside the Compose network.
+
+---
+
+## Container Networking
+
+Docker Compose networking now connects:
+
+```text
+pipeline container
+        ↓
+database:5432
+        ↓
+PostgreSQL container
+```
+
+The pipeline does not use `localhost` to reach PostgreSQL from inside Docker.
+
+Container-to-container traffic uses the internal PostgreSQL port.
+
+The published PostgreSQL port remains available for host-side tools when needed.
+
+---
+
+## Startup Order and Health Check
+
+The PostgreSQL service already contained a health check using:
+
+```text
+pg_isready
+```
+
+The pipeline now depends on:
+
+```text
+database
+→ condition: service_healthy
+```
+
+Startup sequence:
+
+```text
+database container starts
+→ PostgreSQL initializes
+→ health check passes
+→ database becomes healthy
+→ pipeline starts
+```
+
+This prevents the pipeline from trying to connect before PostgreSQL is ready.
+
+---
+
+## PostgreSQL Persistence
+
+PostgreSQL continues using the existing named volume:
+
+```text
+postgres_data
+```
+
+This keeps database files independent from the PostgreSQL container lifecycle.
+
+Containers can be recreated without losing the stored database.
+
+---
+
+## Raw Layer Persistence
+
+The Python pipeline writes raw API responses under:
+
+```text
+data/raw/
+```
+
+Because the pipeline now runs inside a temporary container, raw files must not remain only inside the container filesystem.
+
+Added a bind mount:
+
+```text
+./data/raw
+→ /app/data/raw
+```
+
+Result:
+
+```text
+pipeline writes /app/data/raw/...
+→ Docker maps it to local ./data/raw/...
+→ files remain after the pipeline container exits
+```
+
+Verified that new raw response files are created in the host project's `data/raw` directory.
+
+---
+
+## Full Docker Compose Run
+
+Successfully executed:
+
+```text
+docker compose up --build
+```
+
+Observed sequence:
+
+```text
+pipeline image built
+→ PostgreSQL container running
+→ PostgreSQL health check passed
+→ pipeline container started
+→ database connection passed
+→ database initialized
+→ Twelve Data extraction succeeded
+→ raw response saved
+→ transformation succeeded
+→ validation passed
+→ staging load completed
+→ pipeline run marked successful
+→ pipeline container exited with code 0
+```
+
+Example successful run:
+
+```text
+rows_extracted = 9
+rows_inserted = 5
+rows_updated = 1
+rows_rejected = 0
+```
+
+`exit code 0` confirms normal completion of the batch pipeline.
+
+---
+
+## Container Lifecycle Verification
+
+Verified container recreation using:
+
+```text
+docker compose down
+docker compose up --build
+```
+
+The application remained functional after recreation.
+
+Persistence behavior:
+
+```text
+PostgreSQL data
+→ survives through postgres_data volume
+
+raw API responses
+→ survive through host bind mount
+```
+
+The pipeline container is intentionally short-lived:
+
+```text
+start
+→ execute pipeline
+→ finish
+→ exit successfully
+```
+
+It does not need to remain running after the batch job finishes.
+
+---
+
+## .env.example
+
+Added `.env.example` for reproducible setup on another machine.
+
+It documents the required variables without exposing real credentials:
+
+```text
+TWELVE_DATA_API_KEY
+POSTGRES_HOST
+POSTGRES_PORT
+POSTGRES_DB
+POSTGRES_USER
+POSTGRES_PASSWORD
+```
+
+Expected setup for another developer:
+
+```text
+clone repository
+→ create .env from .env.example
+→ provide API key and database password
+→ run Docker Compose
+```
+
+`.env` remains ignored by Git.
+
+---
+
+# Sprint 17 Result
+
+Sprint 17 is complete.
+
+The system can now be run as:
+
+```text
+Docker Compose
+│
+├── Python pipeline container
+└── PostgreSQL container
+```
+
+Important properties:
+
+* no pipeline business-logic refactor
+* reproducible Python environment
+* dependencies installed inside the image
+* runtime configuration injected through environment variables
+* secrets kept outside the image and Git
+* container-to-container PostgreSQL networking
+* health-aware startup order
+* persistent PostgreSQL storage
+* persistent raw API response storage
+* successful clean container recreation
+* successful end-to-end pipeline execution through Docker Compose
 
 ---
 
@@ -305,23 +573,12 @@ Sprint 16 is complete.
 * Do not introduce cloud infrastructure.
 * Do not introduce Kubernetes.
 * Do not use Airflow unless scheduling requirements later justify it.
+* Keep Docker focused on packaging and runtime infrastructure, not pipeline business logic.
 * Keep the project focused on learning transferable Data Engineering concepts.
 
 ---
 
 # Remaining Roadmap
-
-## Sprint 17 — Containerize the Pipeline
-
-Add:
-
-* Dockerfile for the Python application
-* application container
-* PostgreSQL container
-* Docker Compose integration
-* environment injection
-* container networking
-* reproducible local startup
 
 ## Sprint 18 — Dynamic Ticker + User-Facing Analytics
 
@@ -337,6 +594,12 @@ user enters ticker
 → display existing analytics
 ```
 
+Reuse the five analytical SQL features already implemented.
+
+Do not add unnecessary analytics.
+
+---
+
 ## Sprint 19 — Multi-Asset Sequential Execution
 
 Allow multiple tickers in one execution.
@@ -345,13 +608,17 @@ Process sequentially only.
 
 No concurrency.
 
+---
+
 ## Sprint 20 — Scheduling
 
 Add simple scheduled execution.
 
 Use the simplest appropriate solution.
 
-Airflow remains optional.
+Airflow remains optional and should only be introduced if scheduling requirements genuinely justify it.
+
+---
 
 ## Sprint 21 — Portfolio Demonstration
 
@@ -363,6 +630,8 @@ Prepare:
 * example incremental load
 * analytical outputs
 * pipeline execution demonstration
+
+---
 
 ## Sprint 22 — Documentation & Final Polish
 
@@ -381,41 +650,43 @@ Complete:
 
 Begin:
 
-**Sprint 17 — Containerize the Pipeline**
+**Sprint 18 — Dynamic Ticker + User-Facing Analytics**
 
-Before implementation, learn the Docker concepts needed for this architecture:
+Primary goal:
 
-```text
-image
-container
-Dockerfile
-build
-build context
-environment variables
-ports
-volumes
-container networking
-Docker Compose
-services
-service dependencies
-```
+Remove the hard-coded AAPL flow and allow the user to select a ticker.
 
-Then map them onto:
+Expected high-level behavior:
 
 ```text
-Python pipeline container
-        ↕
-PostgreSQL container
+user enters ticker
+        ↓
+determine whether ticker already exists
+        ↓
+new ticker
+→ full load
+
+existing ticker
+→ incremental load
+        ↓
+run existing pipeline
+        ↓
+show existing analytical outputs
 ```
 
-Start with concepts and architecture before writing the Dockerfile.
+Before implementation:
+
+1. inspect the current code again
+2. identify every place where `AAPL` / `symbol` is currently hard-coded or assumed
+3. decide the smallest clean boundary for user input
+4. preserve the existing extraction, state, validation, loading, retry and Docker behavior
+5. avoid unnecessary CLI/framework complexity
 
 Do not begin yet:
 
-* Dynamic Ticker
-* Multi-Asset execution
-* Scheduling
-* Cloud deployment
+* multi-asset execution
+* concurrency
+* scheduling
+* cloud deployment
 * Kubernetes
-* Concurrency
 * Airflow

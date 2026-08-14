@@ -1,4 +1,17 @@
 services:
+  pipeline:
+    build: .
+    env_file:
+      - .env
+    environment:
+      POSTGRES_HOST: database
+      POSTGRES_PORT: 5432
+    volumes:
+      - ./data/raw:/app/data/raw
+    depends_on:
+      database:
+        condition: service_healthy
+
   database:
     image: postgres:18
     environment:

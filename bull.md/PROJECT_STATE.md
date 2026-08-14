@@ -1,35 +1,987 @@
 # PROJECT_STATE.md
 
-## Project Name
+## Project
 
-Financial Market Data Warehouse
+Project 3 — Financial Market Data Warehouse
 
-## Last Updated
+## Current Status
 
-2026-08-13
+**Sprint 17 — Containerize the Pipeline: Completed**
+
+Next:
+
+**Sprint 18 — Dynamic Ticker + User-Facing Analytics**
+
+Last updated:
+
+**2026-08-14**
 
 ---
 
-# Project Purpose
+# Current System Overview
 
-Build a production-style Data Engineering pipeline that:
+The project is an end-to-end Financial Market Data Warehouse built around daily market data from Twelve Data.
+
+Current high-level flow:
 
 ```text
-retrieves financial-market data from Twelve Data
-→ preserves raw responses
-→ transforms and validates observations
-→ loads data incrementally into PostgreSQL
-→ handles corrections safely
-→ tracks pipeline runs and state
-→ loads an analytical warehouse
-→ exposes financial analytics
+Twelve Data API
+→ raw response storage
+→ raw replay
+→ transformation
+→ validation
+→ PostgreSQL staging
+→ warehouse dimensions
+→ warehouse fact table
+→ pipeline state
+→ analytical SQL
 ```
 
-The project is intended to teach transferable Data Engineering concepts and serve as a portfolio project.
+The full pipeline can now run through Docker Compose with both the Python application and PostgreSQL containerized.
+
+Current runtime architecture:
+
+```text
+Docker Compose
+│
+├── pipeline
+│   └── Python application
+│
+└── database
+    └── PostgreSQL
+```
 
 ---
 
-# Current Status
+# Current Main Stream
+
+The current pipeline still runs one hard-coded market stream:
+
+```text
+source_name = twelve_data
+symbol = AAPL
+interval = 1day
+```
+
+Dynamic ticker support has not yet been implemented.
+
+That is the main objective of Sprint 18.
+
+---
+
+# Core Pipeline Status
+
+Implemented and working:
+
+```text
+check_database_connection
+→ initialize_database
+→ get_pipeline_state
+→ build_extraction_plan
+→ start_pipeline_run
+→ request_time_series
+→ store_raw_response
+→ load_raw_response
+→ build_raw_metadata_path
+→ transform_time_series_response
+→ validate_market_price_records
+→ load_market_price_records
+→ load warehouse dimensions
+→ load warehouse fact table
+→ get_latest_market_price_date
+→ save_pipeline_state
+→ mark pipeline run success / failure
+```
+
+The current orchestration remains centered in `src/main.py`.
+
+Dockerization did not change this business flow.
+
+---
+
+# Data Provider
+
+Current provider:
+
+```text
+Twelve Data
+```
+
+Current interval:
+
+```text
+1day
+```
+
+Current default historical start:
+
+```text
+2021-01-01
+```
+
+Current overlap:
+
+```text
+overlap_days = 3
+```
+
+Twelve Data remains the only provider in scope.
+
+No provider abstraction work is currently planned.
+
+---
+
+# Raw Data Layer
+
+Raw API responses are preserved before transformation.
+
+Current raw path pattern:
+
+```text
+data/raw/YYYY/MM/DD/
+```
+
+Raw files are intentionally retained so the project supports:
+
+* replay
+* debugging
+* traceability
+* inspection of original provider payloads
+
+After Sprint 17, raw storage is persisted outside the Python container using a bind mount:
+
+```text
+host:
+./data/raw
+
+container:
+/app/data/raw
+```
+
+The raw layer therefore survives pipeline container recreation.
+
+---
+
+# Transformation
+
+API observations are transformed into normalized `MarketPriceRecord` objects.
+
+Current important fields include:
+
+```text
+source_name
+symbol
+interval
+currency
+exchange
+price_date
+open
+high
+low
+close
+volume
+captured_at
+raw_file_path
+```
+
+Transformation remains independent from Docker/runtime infrastructure.
+
+---
+
+# Validation
+
+Validation is implemented before database loading.
+
+Current important validation behavior includes:
+
+* reject negative prices
+* reject negative volume
+* validate OHLC relationships
+* reject future dates
+* detect duplicate records
+
+Invalid observations do not silently enter the database.
+
+Validation logic was not modified during containerization.
+
+---
+
+# PostgreSQL
+
+PostgreSQL is now fully managed through Docker Compose.
+
+Current Compose service:
+
+```text
+database
+```
+
+Current image:
+
+```text
+postgres:18
+```
+
+The database uses environment variables for:
+
+```text
+POSTGRES_USER
+POSTGRES_PASSWORD
+POSTGRES_DB
+```
+
+PostgreSQL data is persisted with the named Docker volume:
+
+```text
+postgres_data
+```
+
+Container recreation does not delete database contents.
+
+---
+
+# Database Connectivity
+
+Python database configuration continues to come from environment variables:
+
+```text
+POSTGRES_HOST
+POSTGRES_PORT
+POSTGRES_DB
+POSTGRES_USER
+POSTGRES_PASSWORD
+```
+
+Local host execution can use:
+
+```text
+POSTGRES_HOST=localhost
+POSTGRES_PORT=5432
+```
+
+Docker Compose execution overrides the runtime connection to:
+
+```text
+POSTGRES_HOST=database
+POSTGRES_PORT=5432
+```
+
+This allows the pipeline container to reach PostgreSQL over the Compose network using the service name.
+
+No Docker-specific branch was added to Python business logic.
+
+---
+
+# Staging Layer
+
+Market-price staging supports idempotent inserts and updates.
+
+Existing records may be overwritten when newer provider data for the same observation arrives.
+
+This is intentional.
+
+Provider corrections are supported through:
+
+```text
+overlap_days = 3
+```
+
+Historical observations may therefore be extracted again and updated.
+
+---
+
+# Incremental Loading
+
+Incremental planning uses the stored pipeline watermark.
+
+The pipeline distinguishes between:
+
+```text
+full load
+incremental load
+no work
+```
+
+Current planning model:
+
+```text
+ExtractionPlan
+```
+
+Important fields:
+
+```text
+load_type
+start_date
+end_date
+should_extract
+```
+
+Negative overlap is rejected.
+
+---
+
+# Pipeline State
+
+Pipeline state tracks successful extraction progress.
+
+Important rule:
+
+**The pipeline watermark must never move backwards.**
+
+This rule is now explicitly protected by tests.
+
+Important distinction:
+
+```text
+Historical database rows
+→ may be updated due to provider corrections
+
+Pipeline watermark
+→ may only stay the same or advance
+```
+
+A failed run must not advance state.
+
+A no-data or no-work run must not incorrectly move the watermark.
+
+---
+
+# Pipeline Run History
+
+Pipeline executions are tracked in the database.
+
+Runs can be marked:
+
+```text
+success
+failure
+```
+
+Tracked execution metrics include:
+
+```text
+rows_extracted
+rows_inserted
+rows_updated
+rows_rejected
+```
+
+Failures store the error message and do not advance pipeline state.
+
+---
+
+# Warehouse Model
+
+Implemented warehouse objects:
+
+```text
+dim_exchange
+dim_asset
+dim_date
+fact_daily_market_price
+```
+
+Dimension loading is idempotent.
+
+Fact loading supports both:
+
+```text
+insert
+update
+```
+
+Provider corrections can therefore update existing market-price facts without producing duplicate logical observations.
+
+---
+
+# Analytical SQL
+
+Sprint 13 is complete.
+
+Exactly five meaningful analytical features are currently implemented.
+
+## 1. Return Since Date
+
+```text
+get_return_since_date(...)
+```
+
+Returns:
+
+* starting close
+* ending close
+* percentage return
+
+Invalid ranges are rejected.
+
+---
+
+## 2. Moving Average Information
+
+```text
+get_moving_average_info(...)
+```
+
+Supports moving averages:
+
+```text
+20
+50
+100
+150
+200
+```
+
+Returns:
+
+* current price
+* moving-average values
+* above/below indicators
+
+Insufficient history returns `None` where appropriate.
+
+---
+
+## 3. Daily Price Change
+
+```text
+get_daily_price_change(...)
+```
+
+Returns:
+
+* latest close
+* previous close
+* absolute change
+* percentage change
+
+Requires sufficient observations.
+
+---
+
+## 4. Distance From All-Time High
+
+```text
+get_distance_from_all_time_high(...)
+```
+
+Returns:
+
+* ATH close
+* ATH date
+* latest close
+* distance amount
+* distance percentage
+* days since ATH
+
+---
+
+## 5. Rolling Volatility
+
+```text
+get_rolling_volatility_info(...)
+```
+
+Current implementation uses a 20-trading-row window.
+
+Returns `None` when insufficient history is available.
+
+---
+
+# Analytical SQL Decisions
+
+Do not add more analytics only to increase feature count.
+
+The existing analytical layer already demonstrates:
+
+* CTEs
+* aggregate functions
+* joins
+* `CASE`
+* `FILTER`
+* `ROW_NUMBER`
+* `LAG`
+* window functions
+* rolling windows
+* standard deviation
+* trading-row reasoning
+
+Future analytical work should only be added when it serves the user-facing experience.
+
+---
+
+# Reliability
+
+The API client includes retry behavior.
+
+Retryable failures include:
+
+```text
+Timeout
+ConnectionError
+HTTP 429
+HTTP 500
+HTTP 502
+HTTP 503
+HTTP 504
+```
+
+Retries use exponential backoff.
+
+Current retry configuration includes:
+
+```text
+max_attempts = 3
+base_delay = 1
+```
+
+Permanent failures are not retried unnecessarily.
+
+Examples:
+
+```text
+HTTP 401
+invalid configuration
+validation failure
+missing required secret
+```
+
+---
+
+# API Exceptions
+
+Current exception structure includes:
+
+```text
+TwelveDataNoDataError
+TwelveDataAPIError
+TwelveDataConnectionError
+TwelveDataHTTPError
+```
+
+No-data behavior is treated separately from system failure.
+
+---
+
+# Logging and Observability
+
+Structured logging is implemented with Python `logging`.
+
+Important events are logged, including:
+
+* database health check
+* database initialization
+* extraction success
+* retry warnings
+* raw-response storage
+* transformation
+* validation
+* staging load results
+* successful pipeline completion
+* failure details
+
+Failures use:
+
+```text
+logger.exception(...)
+```
+
+so traceback context is preserved.
+
+Logging behavior has focused pytest coverage using `caplog`.
+
+---
+
+# Transaction Decision
+
+Transaction boundaries were reviewed during the reliability phase.
+
+Current decision:
+
+**Do not perform a transaction ownership refactor now.**
+
+Reason:
+
+The current system already has strong recovery behavior through:
+
+* idempotent writes
+* overlap extraction
+* safe reruns
+* pipeline state control
+* execution history
+
+A large transaction redesign would add architectural complexity without enough current benefit.
+
+Revisit only if future requirements expose a real consistency problem.
+
+---
+
+# Testing Status
+
+The project currently has tests across major areas including:
+
+* API behavior
+* retries
+* transformation
+* validation
+* incremental planning
+* database loading
+* warehouse loading
+* analytics
+* pipeline state
+* orchestration
+* logging
+
+Sprint 16 deliberately added only five missing high-value tests.
+
+Implemented Sprint 16 tests:
+
+1. successful `main()` orchestration
+2. failure does not advance state
+3. no-data successful empty run
+4. no-work skips extraction
+5. pipeline state cannot move backwards
+
+All tests passed at Sprint 16 completion.
+
+---
+
+# Docker Status
+
+Sprint 17 is complete.
+
+## Dockerfile
+
+The Python application now has a Dockerfile based on:
+
+```text
+python:3.14-slim
+```
+
+Current build flow:
+
+```text
+base Python image
+→ /app working directory
+→ copy requirements.txt
+→ install dependencies
+→ copy src/
+→ run python -m src.main
+```
+
+The Dockerfile packages the existing application without changing pipeline logic.
+
+---
+
+# Docker Build Context
+
+The repository root is used as the Docker build context.
+
+A `.dockerignore` is present to exclude files that should not be sent into the Docker build.
+
+Current important exclusions include:
+
+```text
+.env
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.git/
+.gitignore
+data/raw/
+```
+
+The real `.env` is never baked into the application image.
+
+---
+
+# Docker Compose
+
+`compose.yaml` now manages both major runtime services:
+
+```text
+pipeline
+database
+```
+
+High-level structure:
+
+```text
+Docker Compose
+│
+├── pipeline
+│   ├── built from local Dockerfile
+│   ├── receives environment configuration
+│   ├── connects to database:5432
+│   └── runs the batch pipeline
+│
+└── database
+    ├── postgres:18
+    ├── named volume
+    └── health check
+```
+
+---
+
+# Docker Networking
+
+Compose provides an internal network for the services.
+
+The pipeline container reaches PostgreSQL using:
+
+```text
+database:5432
+```
+
+`database` is the Compose service name.
+
+Inside the pipeline container:
+
+```text
+localhost
+```
+
+would refer to the pipeline container itself and is therefore not used for PostgreSQL connectivity.
+
+---
+
+# Docker Ports
+
+PostgreSQL listens internally on:
+
+```text
+5432
+```
+
+The Compose configuration also publishes PostgreSQL to the host, allowing host-side tools to connect when necessary.
+
+Container-to-container pipeline traffic does not depend on the host-side port mapping.
+
+---
+
+# Docker Health Check
+
+The PostgreSQL service uses:
+
+```text
+pg_isready
+```
+
+for readiness checks.
+
+The pipeline declares:
+
+```text
+depends_on:
+  database:
+    condition: service_healthy
+```
+
+Current startup sequence:
+
+```text
+start PostgreSQL container
+→ wait for PostgreSQL readiness
+→ database becomes healthy
+→ start pipeline container
+```
+
+This prevents the pipeline from racing PostgreSQL initialization.
+
+---
+
+# Container Lifecycle
+
+The pipeline is a batch process.
+
+Expected lifecycle:
+
+```text
+container starts
+→ python -m src.main
+→ pipeline completes
+→ process exits
+```
+
+A successful pipeline container therefore normally exits with:
+
+```text
+exit code 0
+```
+
+It is not expected to remain alive indefinitely.
+
+PostgreSQL remains a long-running service.
+
+---
+
+# Docker Persistence
+
+Two persistence mechanisms are currently used.
+
+## PostgreSQL
+
+Named volume:
+
+```text
+postgres_data
+```
+
+Purpose:
+
+```text
+keep PostgreSQL data independent of container lifecycle
+```
+
+---
+
+## Raw Files
+
+Bind mount:
+
+```text
+./data/raw:/app/data/raw
+```
+
+Purpose:
+
+```text
+keep raw API responses on the host filesystem
+```
+
+Raw files were verified to remain available after pipeline container completion.
+
+---
+
+# Docker Lifecycle Verification
+
+The stack was tested with container recreation.
+
+Verified flow:
+
+```text
+docker compose down
+docker compose up --build
+```
+
+After recreation:
+
+* PostgreSQL data remained available
+* raw files remained available
+* database health check passed
+* pipeline reconnected successfully
+* full pipeline execution succeeded
+
+---
+
+# Environment Configuration
+
+A real local `.env` provides runtime configuration.
+
+The real `.env` remains excluded from Git.
+
+A public template now exists:
+
+```text
+.env.example
+```
+
+It documents the required variables:
+
+```text
+TWELVE_DATA_API_KEY
+POSTGRES_HOST
+POSTGRES_PORT
+POSTGRES_DB
+POSTGRES_USER
+POSTGRES_PASSWORD
+```
+
+Another developer can:
+
+```text
+clone repository
+→ copy/create .env from .env.example
+→ provide credentials
+→ run Docker Compose
+```
+
+Secrets are not committed to Git.
+
+---
+
+# Current Standard Docker Run
+
+The current intended full-system startup command is:
+
+```bash
+docker compose up --build
+```
+
+This:
+
+```text
+builds the pipeline image
+→ starts PostgreSQL
+→ waits for database readiness
+→ starts the pipeline
+→ runs the existing ETL/warehouse flow
+```
+
+---
+
+# Current Architectural Principles
+
+Keep these decisions unless a later sprint gives a concrete reason to revisit them.
+
+## Pipeline
+
+* preserve raw provider responses
+* keep transformation separate from validation
+* use idempotent database writes
+* keep pipeline reruns safe
+* maintain explicit pipeline state
+* do not move watermark backwards
+
+## Incremental Loading
+
+* use `overlap_days = 3`
+* allow historical observations to be overwritten by newer provider corrections
+* do not confuse database correction updates with watermark regression
+
+## Analytics
+
+* keep the current five meaningful analytics
+* do not add analytics only for quantity
+
+## Reliability
+
+* retry transient failures
+* do not retry clearly permanent failures
+* keep structured observability
+* preserve safe reruns
+
+## Architecture
+
+* no transaction ownership refactor currently
+* no concurrency currently
+* no cloud infrastructure currently
+* no Kubernetes
+* Airflow only if scheduling complexity later justifies it
+
+## Docker
+
+* Docker handles runtime/package concerns
+* Docker must not alter pipeline business logic
+* runtime configuration stays outside application code
+* secrets stay outside Git and images
+* persistent data stays outside disposable container filesystems
+
+---
+
+# Completed Sprints / Phases
 
 Completed:
 
@@ -48,780 +1000,168 @@ Completed:
 * Sprint 13 — Analytical SQL
 * Reliability, Retries, Logging, and Observability
 * Sprint 16 — Testing Gaps
-
-Current next sprint:
-
-**Sprint 17 — Containerize the Pipeline**
+* Sprint 17 — Containerize the Pipeline
 
 ---
 
-# Current High-Level Architecture
+# Current Sprint Status
+
+## Sprint 17 — Completed
+
+Delivered:
+
+* Python Dockerfile
+* Python application image
+* `.dockerignore`
+* application Compose service
+* PostgreSQL Compose service
+* environment-variable injection
+* internal Docker networking
+* database health check
+* health-aware startup order
+* PostgreSQL persistent named volume
+* raw-data persistent bind mount
+* `.env.example`
+* successful full Docker Compose execution
+* successful container lifecycle test
+
+No functional pipeline refactor was introduced.
+
+---
+
+# Next Sprint
+
+## Sprint 18 — Dynamic Ticker + User-Facing Analytics
+
+Primary goal:
+
+Remove the current hard-coded AAPL assumption and allow a user to choose a ticker.
+
+Expected behavior:
 
 ```text
-Twelve Data API
+user provides ticker
         ↓
-src/api_client.py
+identify requested stream
         ↓
-validated raw response
+check existing pipeline state / stored data
         ↓
-src/raw_storage.py
+new ticker
+→ full load
+
+existing ticker
+→ incremental load
         ↓
-immutable raw JSON + metadata
+run existing pipeline
         ↓
-src/transform.py
-        ↓
-list[MarketPriceRecord]
-        ↓
-src/validate.py
-        ↓
-validated records
-        ↓
-PostgreSQL staging
-market_data.daily_prices
-        ↓
-incremental upsert
-        ↓
-warehouse dimensions
-        ↓
-warehouse fact
-        ↓
-pipeline_state update
-        ↓
-pipeline_run completion
-        ↓
-analytical SQL
-```
-
-Main orchestration entry point:
-
-```bash
-python -m src.main
+display existing analytical results
 ```
 
 ---
 
-# Current Configured Stream
+# Sprint 18 Important Constraints
 
-The pipeline currently runs one hard-coded stream:
+Do not:
 
-```text
-source_name = twelve_data
-symbol = AAPL
-interval = 1day
-```
+* redesign the full pipeline
+* duplicate pipeline logic for each ticker
+* add concurrency
+* start multi-ticker execution yet
+* add unnecessary analytical features
+* introduce a web framework unless genuinely necessary
+* introduce scheduling yet
 
-Historical full-load start:
-
-```text
-2021-01-01
-```
-
-Current overlap:
-
-```text
-3 calendar days
-```
-
-The hard-coded ticker will be removed in Sprint 18.
+The goal is to make the existing architecture parameter-driven rather than AAPL-driven.
 
 ---
 
-# Current Pipeline Flow
-
-## Bootstrap
-
-```text
-check database connection
-→ initialize schema and tables
-→ read pipeline state
-→ build ExtractionPlan
-→ create pipeline_run
-```
-
-## Full Load
-
-When no pipeline state exists:
-
-```text
-last_successful_date = None
-→ load_type = full
-→ extract from configured historical start date
-```
-
-## Incremental Load
-
-When pipeline state exists:
-
-```text
-last_successful_date
-→ apply overlap window
-→ calculate extraction range
-→ request recent + new observations
-```
-
-## No Work
-
-When:
-
-```text
-should_extract = False
-```
-
-the pipeline:
-
-```text
-does not call the API
-→ marks run successful
-→ records zero counters
-→ does not advance pipeline_state
-```
-
-## No Data
-
-When Twelve Data returns no observations for a valid range:
-
-```text
-TwelveDataNoDataError
-→ successful zero-row run
-→ no raw storage
-→ no transformation
-→ no database loading
-→ no state advancement
-```
-
-## Data-Bearing Run
-
-```text
-request API data
-→ count rows_extracted
-→ save raw response + metadata
-→ replay raw response
-→ transform
-→ validate
-→ upsert staging
-→ load warehouse
-→ query latest confirmed stored date
-→ save pipeline_state
-→ mark pipeline_run success
-```
-
-## Failure
-
-After a `run_id` exists:
-
-```text
-critical exception
-→ logger.exception(...)
-→ mark pipeline_run failed
-→ preserve current counters
-→ do not advance pipeline_state
-→ re-raise exception
-```
-
----
-
-# API Client
-
-File:
-
-```text
-src/api_client.py
-```
-
-Main function:
-
-```python
-request_time_series(
-    symbol,
-    interval,
-    start_date,
-    end_date,
-)
-```
-
-Provider:
-
-```text
-Twelve Data
-```
-
-Endpoint:
-
-```text
-/time_series
-```
-
-Implemented reliability behavior:
-
-* request timeout
-* retries for `Timeout`
-* retries for `ConnectionError`
-* retries for HTTP `429`
-* retries for HTTP `500`
-* retries for HTTP `502`
-* retries for HTTP `503`
-* retries for HTTP `504`
-* exponential backoff
-* no retry for permanent errors such as HTTP `401`
-* provider error details preserved where possible
-* no-data mapped to `TwelveDataNoDataError`
-
-Project-specific exceptions include:
-
-```text
-TwelveDataAPIError
-TwelveDataConnectionError
-TwelveDataHTTPError
-TwelveDataNoDataError
-```
-
----
-
-# Raw Data Layer
-
-File:
-
-```text
-src/raw_storage.py
-```
-
-Raw responses are preserved locally as immutable JSON with metadata sidecars.
-
-Storage pattern:
-
-```text
-data/raw/YYYY/MM/DD/
-```
-
-Each successful API response preserves enough metadata for:
-
-* auditability
-* replayability
-* debugging
-* lineage
-* reprocessing without another API request
-
-Writes use temporary files before replacing the final path.
-
-No-data responses do not create raw files.
-
----
-
-# Transformation
-
-File:
-
-```text
-src/transform.py
-```
-
-Primary typed record:
-
-```python
-MarketPriceRecord
-```
-
-Important fields include:
-
-```text
-source_name
-symbol
-interval
-currency
-exchange
-price_date
-open_price
-high_price
-low_price
-close_price
-volume
-captured_at
-raw_file_path
-```
-
-Key conversions:
-
-```text
-date string → date
-price string → Decimal
-volume string → int
-captured_at → timezone-aware datetime
-```
-
-Each record preserves lineage to its raw source file.
-
----
-
-# Validation
-
-File:
-
-```text
-src/validate.py
-```
-
-Current checks include:
-
-* negative prices
-* negative volume
-* invalid OHLC relationships
-* future dates
-* duplicate observations
-
-Validation issues are represented by:
-
-```python
-MarketDataValidationIssue
-```
-
-Current `rows_rejected` counter represents validation issues, not necessarily unique rejected records.
-
----
-
-# PostgreSQL
-
-Main database module:
-
-```text
-src/database.py
-```
-
-Current development database:
-
-```text
-financial_market_db
-```
-
-Current test database:
-
-```text
-financial_market_test_db
-```
-
-PostgreSQL currently runs through Docker Compose.
-
-The Python application itself still runs on the host machine.
-
-Sprint 17 will containerize the application as well.
-
----
-
-# Staging Layer
-
-Table:
-
-```text
-market_data.daily_prices
-```
-
-Grain:
-
-```text
-one observation
-per source_name
-per symbol
-per interval
-per price_date
-```
-
-Business key:
-
-```text
-source_name
-+ symbol
-+ interval
-+ price_date
-```
-
-Loading uses PostgreSQL:
-
-```sql
-INSERT ... ON CONFLICT ... DO UPDATE
-```
-
-Current behavior:
-
-```text
-new record
-→ INSERT
-
-existing record with changed business values
-→ UPDATE
-
-existing identical record
-→ no-op
-```
-
-This makes repeated pipeline runs idempotent and allows provider corrections.
-
----
-
-# Pipeline Run History
-
-Table:
-
-```text
-market_data.pipeline_run
-```
-
-Grain:
-
-```text
-one row per top-level pipeline execution
-```
-
-Tracks:
-
-```text
-run_id
-started_at
-finished_at
-status
-run_type
-requested_assets
-rows_extracted
-rows_inserted
-rows_updated
-rows_rejected
-error_message
-```
-
-Statuses:
-
-```text
-running
-success
-failed
-```
-
-Current counters describe staging behavior.
-
-Warehouse-specific counters are intentionally not tracked.
-
----
-
-# Pipeline State
-
-Table:
-
-```text
-market_data.pipeline_state
-```
-
-Grain:
-
-```text
-one row per
-source_name + symbol + interval
-```
-
-Tracks:
-
-```text
-last_successful_date
-last_successful_run_id
-updated_at
-```
-
-Core invariant:
-
-```text
-pipeline_state must never claim progress
-that PostgreSQL has not successfully stored
-```
-
-The checkpoint is based on the latest confirmed stored `price_date`.
-
-The watermark is monotonic and cannot move backwards.
-
----
-
-# Overlap Strategy
-
-Current:
-
-```text
-overlap_days = 3
-```
-
-Example:
-
-```text
-watermark = 2026-08-11
-overlap_days = 3
-
-next extraction may begin at:
-2026-08-08
-```
-
-Purpose:
-
-* retrieve recent observations again
-* detect provider corrections
-* safely update historical records through upserts
-
-Important distinction:
-
-```text
-overlap window
-→ may move extraction start backwards
-
-pipeline watermark
-→ does not move backwards
-```
-
-Historical data can therefore be corrected without losing the meaning of pipeline progress.
-
----
-
-# Warehouse
-
-Current star-schema tables:
-
-```text
-market_data.dim_exchange
-market_data.dim_asset
-market_data.dim_date
-market_data.fact_daily_market_price
-```
-
-## dim_exchange
-
-One row per exchange.
-
-## dim_asset
-
-One row per:
-
-```text
-source_name + symbol + exchange
-```
-
-## dim_date
-
-One row per calendar date.
-
-Uses deterministic integer date keys based on:
-
-```text
-YYYYMMDD
-```
-
-## fact_daily_market_price
-
-Grain:
-
-```text
-one asset
-per trading date
-```
-
-Warehouse loading is:
-
-* idempotent
-* correction-aware
-* protected by dimension/fact relationships
-
----
-
-# Analytical SQL
-
-Current analytical functions:
-
-```python
-get_return_since_date(...)
-get_moving_average_info(...)
-get_daily_price_change(...)
-get_distance_from_all_time_high(...)
-get_rolling_volatility_info(...)
-```
-
-Current analytics provide:
-
-* historical return
-* MA20 / MA50 / MA100 / MA150 / MA200
-* latest daily price change
-* distance from historical closing-price ATH
-* rolling 20-return volatility
-
-Sprint 13 was intentionally stopped after five meaningful analytical features.
-
-Do not add analytics only to increase feature count.
-
----
-
-# Logging and Observability
-
-Structured Python logging is implemented.
-
-Current observability includes:
-
-* pipeline start/context logging
-* retry warnings
-* successful completion information
-* no-data behavior
-* failure logging with `logger.exception`
-* exception type and message
-* run identifiers and counters where relevant
-
-Sensitive configuration must not be logged.
-
----
-
-# Testing
-
-Existing test coverage includes:
-
-* API retries and error handling
-* incremental extraction planning
-* staging inserts
-* staging idempotency
-* provider corrections
-* warehouse dimensions
-* warehouse fact loading
-* analytical SQL
-
-Sprint 16 added five focused tests:
-
-1. successful `main()` orchestration
-2. failure does not advance state
-3. no-data successful empty run
-4. no-work skips extraction
-5. pipeline state cannot move backwards
-
-The testing strategy is intentionally:
-
-```text
-protect critical contracts
-not maximize coverage percentage
-```
-
----
-
-# Current Transaction Decision
-
-Pipeline steps currently use multiple PostgreSQL connections and transaction boundaries.
-
-A larger transaction-ownership refactor was analyzed and deliberately deferred.
-
-Reason:
-
-Current recovery is already supported by:
-
-* idempotent upserts
-* overlap extraction
-* safe reruns
-* confirmed watermark updates
-
-Do not introduce a large transaction redesign unless a future correctness requirement makes it necessary.
-
----
-
-# Current Engineering Constraints
-
-Do not introduce without a concrete requirement:
-
-* concurrency
-* cloud infrastructure
-* Kubernetes
-* distributed processing
-* unnecessary frameworks
-* additional analytics only for quantity
-* Airflow by default
-* large transaction refactors
-
-Prefer the simplest architecture that correctly demonstrates the Data Engineering concept being learned.
-
----
-
-# Known Current Limitations
-
-* ticker is still hard-coded to AAPL
-* only one asset is processed per execution
-* application Python process is not yet containerized
-* no automated scheduling yet
-* pipeline and warehouse operations do not share one global transaction
-* integration tests depend on the local PostgreSQL test database
-* schema initialization is handled directly in application code rather than a migration framework
-
-These are known and accepted at the current stage.
+# Sprint 18 First Step
+
+Before changing code:
+
+1. inspect the current ZIP/code again
+2. find every location where `AAPL` or the current symbol is hard-coded or implicitly assumed
+3. identify which functions already accept `symbol`
+4. identify which functions unnecessarily rely on global/hard-coded symbol state
+5. choose the smallest clean point where user input enters the application
+6. preserve the existing full/incremental decision flow
+7. preserve all existing tests unless behavior intentionally changes
+
+Implementation should be incremental and educational.
 
 ---
 
 # Remaining Roadmap
 
-## Sprint 17 — Containerize the Pipeline
-
-Containerize Python + PostgreSQL with Docker Compose.
-
-## Sprint 18 — Dynamic Ticker + User-Facing Analytics
-
-User-provided ticker.
-
-```text
-new ticker → full load
-existing ticker → incremental load
-```
-
-Then display the existing analytics.
+After Sprint 18:
 
 ## Sprint 19 — Multi-Asset Sequential Execution
 
-Support multiple tickers in one execution.
+Allow multiple tickers in one execution.
 
-Sequential execution only.
+Keep execution sequential.
+
+Do not introduce concurrency.
+
+---
 
 ## Sprint 20 — Scheduling
 
-Add simple scheduled execution.
+Add scheduled execution.
 
-Airflow only if justified.
+Prefer the simplest appropriate scheduling mechanism.
+
+Use Airflow only if there is a real orchestration requirement that simpler scheduling cannot satisfy.
+
+---
 
 ## Sprint 21 — Portfolio Demonstration
 
-Create:
+Prepare:
 
 * architecture diagram
-* schema diagram
+* database/schema diagram
 * full-load example
 * incremental-load example
+* provider-correction example
 * analytical outputs
+* Docker execution demonstration
+
+---
 
 ## Sprint 22 — Documentation & Final Polish
 
 Complete:
 
 * README
-* setup instructions
+* installation instructions
+* local setup
+* `.env.example` instructions
 * Docker instructions
-* clean-environment verification
+* clean-machine/reproducibility verification
 * repository cleanup
-* final documentation
+* final project documentation
 
 ---
 
-# Immediate Next Step
+# Immediate Next Action
 
-Begin:
+Start Sprint 18.
 
-**Sprint 17 — Containerize the Pipeline**
+First task:
 
-First learn and understand:
+**Map the current symbol flow through the actual code before changing anything.**
+
+Specifically determine:
 
 ```text
-Docker image
-container
-Dockerfile
-build context
-environment variables
-ports
-volumes
-container networking
-Docker Compose
-services
-service dependencies
+where symbol originates today
+→ where AAPL is hard-coded
+→ how symbol reaches extraction
+→ how symbol reaches state
+→ how symbol reaches staging
+→ how symbol reaches warehouse
+→ how analytics select an asset
 ```
 
-Then containerize the existing application without changing its business logic.
-
-Do not begin Sprint 18 functionality before Sprint 17 is complete.
+Only after that mapping should implementation begin.
