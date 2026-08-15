@@ -33,21 +33,23 @@ Completed:
 * Sprint 18 — Dynamic Ticker + User-Facing Analytics
 * Sprint 19 — Multi-Asset Sequential Execution
 * Sprint 20 — Simple Scheduling
+* Sprint 21 — CI/CD with GitHub Actions
 
 Next:
 
-**Sprint 21 — CI/CD with GitHub Actions**
+**Sprint 22 — Portfolio Demonstration**
 
-Planned after Sprint 21:
+Final sprint:
 
-* Sprint 22 — Portfolio Demonstration
-* Sprint 23 — Documentation & Final Polish
+**Sprint 23 — Documentation & Final Polish**
+
+After Sprint 23, Project 3 should be considered complete.
 
 ---
 
 # Current System
 
-The project is an end-to-end financial market data pipeline using:
+The project is an end-to-end financial market data pipeline:
 
 ```text
 Twelve Data API
@@ -63,7 +65,7 @@ Twelve Data API
 → user-facing CLI analytics
 ```
 
-Current stream configuration:
+Current configuration:
 
 ```text
 source_name = twelve_data
@@ -75,7 +77,7 @@ symbols = selected dynamically
 
 The system supports one or multiple tickers per CLI execution.
 
-Processing remains sequential.
+Ticker processing remains intentionally sequential.
 
 ---
 
@@ -87,7 +89,7 @@ The reusable single-ticker orchestration boundary remains:
 run_pipeline(symbol)
 ```
 
-It handles one ticker only:
+Each ticker independently performs:
 
 ```text
 database initialization
@@ -104,7 +106,7 @@ database initialization
 → pipeline-run completion
 ```
 
-Multi-asset execution remains outside this function.
+Multi-asset orchestration remains outside `run_pipeline(symbol)`.
 
 Conceptually:
 
@@ -123,13 +125,13 @@ CLI
 
 # Dynamic and Multi-Asset Execution
 
-CLI example:
+Example:
 
 ```bash
 python -m src.main AAPL MSFT NVDA --start-date 2025-01-01
 ```
 
-Docker example:
+Docker:
 
 ```bash
 docker compose run --rm --build pipeline \
@@ -141,15 +143,7 @@ Ticker normalization:
 ```text
 strip whitespace
 → uppercase
-```
-
-Duplicates are removed while preserving order.
-
-Example:
-
-```text
-AAPL MSFT AAPL NVDA MSFT
-→ AAPL MSFT NVDA
+→ remove duplicates while preserving order
 ```
 
 Processing remains intentionally sequential.
@@ -166,9 +160,9 @@ concurrent ticker processing
 
 ---
 
-# Independent State Per Ticker
+# Independent State and Incremental Loading
 
-Pipeline state grain remains:
+Pipeline state grain:
 
 ```text
 source_name
@@ -176,31 +170,15 @@ source_name
 + interval
 ```
 
-Therefore each ticker maintains independent progress.
-
-Example:
+Therefore every ticker has independent progress.
 
 ```text
-AAPL
-→ existing state
-→ incremental load
-
-MSFT
-→ existing state
-→ incremental load
-
-NVDA
-→ no state
+new ticker
 → full load
+
+existing ticker
+→ incremental load
 ```
-
-A new ticker receives a full load.
-
-An existing ticker receives an incremental load.
-
----
-
-# Overlap and Watermark
 
 Current overlap:
 
@@ -208,7 +186,7 @@ Current overlap:
 overlap_days = 3
 ```
 
-The overlap intentionally allows recent observations to be requested again so provider corrections can update existing rows through idempotent upserts.
+The overlap intentionally allows recent data to be fetched again so provider corrections can update existing historical rows through idempotent upserts.
 
 Important invariant:
 
@@ -218,26 +196,24 @@ but
 pipeline watermark must never move backwards
 ```
 
-The existing overlap/idempotency/state architecture remains unchanged.
-
 ---
 
 # Historical Recovery
 
-If a ticker has incomplete older history but already has a recent pipeline state, incremental execution will not automatically recover the missing history.
+If a ticker already has recent pipeline state but older history is incomplete, incremental execution does not automatically reconstruct the missing history.
 
 Current safe recovery:
 
 ```text
 delete only that ticker's pipeline_state row
-→ preserve existing staging and warehouse data
+→ preserve existing data
 → rerun ticker
-→ full load begins from 2021-01-01
-→ idempotent upserts merge existing/new observations
-→ new pipeline state is saved
+→ full load starts from 2021-01-01
+→ idempotent upserts merge observations
+→ save new state
 ```
 
-Deleting the full database is not required.
+Deleting the entire database is unnecessary.
 
 ---
 
@@ -250,37 +226,19 @@ Implemented:
 * `dim_date`
 * `fact_daily_market_price`
 
-Warehouse loading remains idempotent.
-
-Current fact grain:
+Fact grain:
 
 ```text
 one row per asset per trading date
 ```
 
-The warehouse already supports multiple assets and required no schema redesign for multi-asset execution or scheduling.
+Warehouse loading remains idempotent.
 
 ---
 
 # Pipeline Run History
 
-`pipeline_run` represents one ticker pipeline execution.
-
-Tracked information includes:
-
-```text
-run_id
-started_at
-finished_at
-status
-run_type
-requested_assets
-rows_extracted
-rows_inserted
-rows_updated
-rows_rejected
-error_message
-```
+`pipeline_run` represents one ticker execution.
 
 For:
 
@@ -288,7 +246,7 @@ For:
 AAPL MSFT NVDA
 ```
 
-the system intentionally creates separate runs:
+the system intentionally creates:
 
 ```text
 run → AAPL
@@ -296,21 +254,13 @@ run → MSFT
 run → NVDA
 ```
 
-Scheduling does not introduce:
-
-```text
-batch parent run
-scheduler run table
-parent/child hierarchy
-```
-
-The database does not need to know whether execution was triggered manually or automatically.
+No batch parent/child run model was introduced.
 
 ---
 
 # Analytics
 
-Implemented analytics remain:
+Implemented analytics:
 
 1. `get_return_since_date(...)`
 2. `get_moving_average_info(...)`
@@ -334,65 +284,91 @@ get_market_analytics(...)
 
 No additional analytics are planned merely to increase feature count.
 
+`--start-date` controls the return-since analytics calculation.
+
+It does not change the ETL full-load start date.
+
 ---
 
-# Analytics Start Date
+# Reliability
 
-CLI option:
+Implemented reliability behavior includes:
 
-```bash
---start-date YYYY-MM-DD
+```text
+HTTP/network retries
+exponential backoff
+structured logging
+pipeline run success/failure tracking
+no-data handling
+idempotent staging loads
+idempotent warehouse loads
+safe reruns
+independent ticker state
+watermark protection
+overlap-based provider correction handling
 ```
 
-This is an analytics argument.
+Retryable failures include:
 
-It does not control the ETL full-load start date.
+```text
+Timeout
+ConnectionError
+HTTP 429
+HTTP 500
+HTTP 502
+HTTP 503
+HTTP 504
+```
+
+No transaction ownership redesign was introduced.
+
+---
+
+# Multi-Asset Failure Behavior
+
+A handled ticker failure does not stop later tickers.
 
 Example:
 
-```bash
-python -m src.main AAPL MSFT --start-date 2025-01-01
+```text
+AAPL
+→ success
+
+INVALIDTICKER
+→ failure
+
+MSFT
+→ still executes
 ```
 
-means both tickers calculate return-since analytics using the requested date.
-
-The ETL full-load start remains:
+After all tickers finish:
 
 ```text
-2021-01-01
+all successful
+→ process exit code 0
+
+one or more handled failures
+→ process exit code 1
 ```
+
+This allows external automation to correctly detect partial failure without sacrificing ticker-level isolation.
 
 ---
 
 # Sprint 20 — Simple Scheduling
 
-Sprint 20 introduced automatic scheduled execution without changing the existing pipeline business logic.
-
-Architecture:
+Scheduling architecture:
 
 ```text
 macOS launchd
-→ run_scheduled_pipeline.sh
+→ scripts/run_scheduled_pipeline.sh
 → Docker Compose
-→ existing multi-asset CLI
-→ run_pipeline(symbol)
+→ existing CLI
+→ sequential tickers
 → PostgreSQL / raw storage / analytics
 ```
 
-The scheduler remains outside the Python business logic.
-
-The pipeline itself does not know whether it was started:
-
-```text
-manually
-through Docker
-or
-through launchd
-```
-
----
-
-# Scheduled Wrapper
+Scheduling remains outside Python business logic.
 
 Added:
 
@@ -400,261 +376,65 @@ Added:
 scripts/run_scheduled_pipeline.sh
 ```
 
-The script:
-
-```text
-determines the project root
-→ changes to the project root
-→ defines a Docker-compatible PATH
-→ creates runtime log directory
-→ prevents overlapping scheduled executions
-→ loads scheduling configuration from .env
-→ invokes Docker Compose
-→ preserves stdout/stderr
-→ propagates process failure correctly
-```
-
-The script can be launched from outside the project directory because it resolves its own location before executing Docker Compose.
-
----
-
-# Scheduling Configuration
-
-Scheduling-specific configuration is stored through environment variables.
-
-Current example:
+Scheduling configuration is read from `.env`, for example:
 
 ```env
 SCHEDULED_SYMBOLS="AAPL MSFT NVDA"
 SCHEDULED_START_DATE="2025-01-01"
 ```
 
-The same variables are documented in:
+The wrapper also implements local overlap protection through:
 
 ```text
-.env.example
+/tmp/financial_market_data_warehouse.lock
 ```
 
-The actual:
+A second scheduled wrapper invocation skips execution if another scheduled wrapper run is already active.
 
-```text
-.env
-```
-
-remains local and is ignored by Git.
-
-Ticker configuration is therefore not hard-coded into `main.py`.
+No scheduler-level retry was added because transient API retries already exist inside the application.
 
 ---
 
-# Scheduler Choice
+# launchd Verification
 
-Several options were considered:
+A machine-local macOS LaunchAgent was tested end-to-end.
 
-```text
-local cron
-cron → Docker Compose
-scheduler inside pipeline container
-separate scheduler container
-Airflow
-macOS launchd
-```
-
-Final implementation:
-
-**macOS launchd → scheduled wrapper → Docker Compose**
-
-Reasons:
+Verified:
 
 ```text
-zero cost
-simple workload
-one daily pipeline
-no DAG dependencies
-no need for scheduler metadata database
-no need for operational UI
-no need for Airflow
-reuse of existing Docker execution
-minimal new architecture
+launchd
+→ scheduled wrapper
+→ Docker Compose
+→ pipeline
+→ successful execution
 ```
 
-Airflow was intentionally rejected because the current workload does not require:
-
-```text
-complex DAGs
-task dependency management
-backfills
-scheduler metadata
-Airflow UI
-multi-step orchestration platform
-```
-
----
-
-# Scheduling Frequency
-
-The configured schedule is:
-
-```text
-Tuesday–Saturday
-05:00 local machine time
-```
-
-This corresponds to processing daily US market data after the previous trading day has completed.
-
-Conceptually:
-
-```text
-Tuesday morning
-→ Monday market data
-
-Wednesday morning
-→ Tuesday market data
-
-...
-
-Saturday morning
-→ Friday market data
-```
-
-The scheduler does not implement an exchange holiday calendar.
-
-The existing incremental/no-data behavior remains responsible for runs where no new market data is available.
-
----
-
-# launchd
-
-A local macOS LaunchAgent was created and tested through:
-
-```text
-~/Library/LaunchAgents/com.financialmarket.pipeline.plist
-```
-
-The LaunchAgent was verified with:
-
-```bash
-plutil -lint
-```
-
-and successfully loaded using:
-
-```bash
-launchctl bootstrap gui/$(id -u) \
-  ~/Library/LaunchAgents/com.financialmarket.pipeline.plist
-```
-
-Manual scheduler execution was successfully tested using:
-
-```bash
-launchctl kickstart -k \
-  gui/$(id -u)/com.financialmarket.pipeline
-```
-
-The end-to-end scheduled run completed successfully.
-
-Observed launchd result:
+Observed:
 
 ```text
 runs > 0
 last exit code = 0
 ```
 
-The local LaunchAgent is currently intentionally **disabled** because the project does not need to consume API requests and produce runtime data every day.
+The automatic schedule was intentionally disabled after verification because there is currently no need for the laptop to fetch market data every day.
 
-It can be enabled again locally with:
+Current status:
 
-```bash
-launchctl bootstrap gui/$(id -u) \
-  ~/Library/LaunchAgents/com.financialmarket.pipeline.plist
+```text
+scheduling capability = implemented
+scheduling capability = tested
+automatic daily execution = disabled
 ```
 
-It can be disabled with:
+The local `.plist` is machine-specific and remains outside the repository.
 
-```bash
-launchctl bootout gui/$(id -u) \
-  ~/Library/LaunchAgents/com.financialmarket.pipeline.plist
-```
-
-It can be triggered immediately while enabled with:
-
-```bash
-launchctl kickstart -k \
-  gui/$(id -u)/com.financialmarket.pipeline
-```
+Portable scheduling setup is intentionally deferred to Sprint 23.
 
 ---
 
-# Scheduler Portability
+# Runtime Files and Git Ignore
 
-The LaunchAgent installed on the development Mac is machine-local.
-
-A Git clone does **not** automatically install or activate scheduling.
-
-This is intentional.
-
-Current distinction:
-
-```text
-repository
-→ contains scheduling capability
-
-local macOS configuration
-→ activates scheduling on one machine
-```
-
-A portable `launchd` template and polished setup instructions for another machine are intentionally deferred to:
-
-**Sprint 23 — Documentation & Final Polish**
-
-A future user should explicitly opt in to installing scheduling on their own machine.
-
----
-
-# Scheduled Logs
-
-The scheduled wrapper writes runtime output to:
-
-```text
-logs/scheduled_pipeline.log
-```
-
-The LaunchAgent also defines:
-
-```text
-logs/launchd.log
-logs/launchd_error.log
-```
-
-The scheduled pipeline log contains the existing Python logging/output plus scheduled-run markers.
-
-Example:
-
-```text
-Scheduled pipeline started.
-...
-Processing AAPL
-...
-Processing MSFT
-...
-Processing NVDA
-...
-Scheduled pipeline completed successfully.
-```
-
-`launchd_error.log` was empty after the successful end-to-end verification.
-
-No new Python logging framework was introduced.
-
-The existing application logging continues to use standard Python `logging`.
-
----
-
-# Git Ignore
-
-Runtime/local files remain outside version control.
-
-Current relevant `.gitignore` entries:
+Relevant `.gitignore` entries include:
 
 ```gitignore
 .venv/
@@ -672,319 +452,319 @@ logs/
 *.tmp
 ```
 
-Therefore:
+Therefore the repository does not contain:
 
 ```text
-.env
+real .env
+API secrets
 runtime logs
 raw API responses
-Python caches
+Python cache
 pytest cache
 ```
 
-are not committed.
-
-The scheduling script remains part of the repository.
-
 ---
 
-# Overlap Protection
+# Sprint 21 — CI/CD with GitHub Actions
 
-Scheduled execution must not start a second scheduled run while one is already active.
+Sprint 21 is complete.
 
-Implemented through a local lock directory:
-
-```text
-/tmp/financial_market_data_warehouse.lock
-```
-
-High-level behavior:
+A GitHub Actions workflow was added:
 
 ```text
-scheduled run starts
-→ create lock
-
-another scheduled run starts
-→ lock already exists
-→ skip execution
-→ exit successfully
-
-original run finishes
-→ lock removed
+.github/workflows/tests.yml
 ```
 
-Cleanup uses a shell `trap`.
-
-The lock protects scheduled-wrapper executions from each other.
-
-It does not prevent a user from manually bypassing the wrapper and directly running:
-
-```bash
-python -m src.main ...
-```
-
-or:
-
-```bash
-docker compose run ...
-```
-
-This limitation is accepted because adding a global application-level lock would expand the scope beyond the scheduling layer.
-
----
-
-# Automation Exit Codes
-
-Sprint 20 improved the multi-asset CLI contract for automation.
-
-Previously, a handled ticker failure could still allow `main()` to reach the end normally and return process exit code:
+Triggers:
 
 ```text
-0
+push
+pull_request
 ```
 
-even though one ticker failed.
-
-Current behavior:
+CI architecture:
 
 ```text
-AAPL → success
-INVALIDTICKER → failure
-MSFT → success
-```
-
-The system still processes later tickers.
-
-However, `main()` records that at least one handled failure occurred.
-
-After all requested symbols have been processed:
-
-```text
-no failures
-→ exit code 0
-
-one or more handled failures
-→ exit code 1
-```
-
-This allows schedulers and future CI/automation tooling to correctly identify partial failure.
-
----
-
-# Multi-Asset Failure Isolation
-
-Current verified behavior:
-
-```text
-ticker failure
-→ later tickers continue
-```
-
-For handled ticker-level failures such as an unsupported ticker:
-
-```text
-AAPL
-→ success
-
-INVALIDTICKER
-→ failure
-
-MSFT
-→ still executes
-```
-
-At the end of the whole invocation:
-
-```text
-exit code = 1
-```
-
-A test was updated to protect both contracts:
-
-```text
-later tickers still run
-+
-process reports failure after completion
-```
-
-Unexpected exception behavior should continue to be reviewed separately if future requirements require broader CLI-level isolation.
-
----
-
-# Job-Level Retry
-
-No scheduler-level/job-level retry was added.
-
-Reason:
-
-The API client already implements retry behavior for transient failures:
-
-```text
-Timeout
-ConnectionError
-HTTP 429
-HTTP 500
-HTTP 502
-HTTP 503
-HTTP 504
-```
-
-with:
-
-```text
-maximum attempts = 3
-exponential backoff
-```
-
-Retrying an entire scheduled job would add another retry layer and is not currently justified.
-
-Safe reruns remain possible because of:
-
-```text
-idempotent upserts
-overlap
-independent state
-watermark safety
+git push / pull request
+→ GitHub Actions
+→ Ubuntu runner
+→ PostgreSQL 18 service
+→ checkout repository
+→ Python 3.14
+→ install requirements.txt
+→ configure test environment
+→ pytest
+→ PASS / FAIL
 ```
 
 ---
 
-# Manual Execution Remains Unchanged
+# CI Environment
 
-Local manual execution remains available:
+The CI environment does not use the local `.env`.
 
-```bash
-python -m src.main AAPL MSFT NVDA --start-date 2025-01-01
+GitHub Actions provides test-only environment variables directly.
+
+PostgreSQL configuration uses a disposable test database:
+
+```text
+POSTGRES_HOST=localhost
+POSTGRES_PORT=5432
+POSTGRES_DB=financial_market_test_db
+POSTGRES_USER=postgres
+POSTGRES_PASSWORD=test/local CI value
 ```
 
-Docker execution remains available:
+A dummy Twelve Data key is provided only because configuration validation requires the environment variable to exist.
+
+The CI does not use the real Twelve Data API key.
+
+---
+
+# External API Isolation in CI
+
+The test suite does not depend on live Twelve Data availability.
+
+API tests mock external HTTP behavior.
+
+Therefore CI does not depend on:
+
+```text
+real Twelve Data requests
+network availability to the provider
+API rate limits
+API quota
+production API credentials
+```
+
+No production secret is required for the current CI workflow.
+
+---
+
+# PostgreSQL in CI
+
+A real PostgreSQL service is required because a significant part of the test suite performs actual database/integration testing.
+
+The CI uses:
+
+```text
+PostgreSQL 18 service container
+```
+
+Docker Compose itself is intentionally not used inside CI.
+
+The GitHub runner executes Python directly while PostgreSQL runs as a service dependency.
+
+This keeps the CI minimal and avoids unnecessary nested orchestration.
+
+---
+
+# CI Verification
+
+The workflow was verified end-to-end.
+
+Initial healthy code:
+
+```text
+51 tests passed
+→ GitHub Actions PASS
+```
+
+A deliberate failing assertion was then temporarily introduced:
+
+```python
+assert False
+```
+
+Result:
+
+```text
+50 passed
+1 failed
+pytest exit code 1
+→ GitHub Actions FAIL
+```
+
+The temporary failure was removed and the workflow returned to:
+
+```text
+51 passed
+→ GitHub Actions PASS
+```
+
+This verifies both sides of the CI contract:
+
+```text
+valid code
+→ green workflow
+
+regression / failing test
+→ red workflow
+```
+
+Sprint 21 intentionally did not add:
+
+```text
+deployment
+Docker registry publishing
+cloud hosting
+AWS
+Kubernetes
+coverage service
+matrix testing
+GitHub scheduling
+broad DevOps tooling
+```
+
+The project remains zero-cost.
+
+---
+
+# Clean Clone / Portability Verification
+
+After completing CI, the project was tested from a fresh GitHub clone to verify that it does not accidentally depend on the existing local project environment.
+
+The fresh clone successfully ran through the Docker-based execution path.
+
+High-level setup tested:
+
+```text
+clone repository from GitHub
+→ enter project directory
+→ create local .env from .env.example
+→ provide required local configuration/secrets
+→ start Docker
+→ start PostgreSQL
+→ run pipeline through Docker Compose
+```
+
+Example execution:
 
 ```bash
 docker compose run --rm --build pipeline \
-  python -m src.main AAPL MSFT NVDA --start-date 2025-01-01
+  python -m src.main AAPL MSFT --start-date 2025-01-01
 ```
 
-Scheduling is an additional trigger.
+The fresh clone successfully built the pipeline image, started PostgreSQL, connected to the database, and executed the pipeline.
 
-It does not replace either existing execution method.
+This confirms that the repository is portable when the required external prerequisites and local environment configuration are supplied.
 
 ---
 
-# Scheduling Operational Constraints
+# Local Docker Port Collision Learned During Portability Test
 
-The implemented scheduler is local, not a hosted production scheduler.
-
-For automatic execution to succeed:
+The old project copy and the fresh clone both define PostgreSQL on host port:
 
 ```text
-the Mac must be available
-the user's macOS environment must be available
-Docker must be available
-the project must remain at the configured path
-the local .env must exist
+5432
 ```
 
-The solution should be understood as:
+Therefore both database containers cannot be active on that port simultaneously.
+
+Observed Docker error:
 
 ```text
-zero-cost local automated scheduling
+Bind for 0.0.0.0:5432 failed:
+port is already allocated
 ```
 
-not:
+This is not a pipeline bug.
+
+It occurs when two independent Compose projects try to expose PostgreSQL on the same host port.
+
+When switching between local copies:
 
 ```text
-24/7 cloud-hosted production scheduling
+stop database container of current copy
+→ enter the other project directory
+→ start that project's database
+→ run that project's pipeline
 ```
 
-This tradeoff is intentional because the project must remain zero-cost.
+This behavior should be mentioned where useful in final local setup/troubleshooting documentation.
 
 ---
 
-# Scheduling Verification
+# Documentation Requirement for Sprint 23
 
-Sprint 20 was verified manually end-to-end.
+A new explicit requirement has been added for the final documentation sprint.
 
-Confirmed:
+When the project is finished, the repository must contain a clear onboarding path for someone who discovers the project on GitHub and wants to run it themselves.
 
-* scheduled wrapper works manually
-* wrapper works when invoked outside the project directory
-* `.env` scheduling configuration is loaded correctly
-* Docker Compose is invoked successfully
-* `AAPL`, `MSFT`, and `NVDA` process successfully
-* overlap lock correctly skips a second scheduled invocation
-* successful scheduled execution returns exit code `0`
-* partial ticker failure returns exit code `1`
-* later tickers continue after handled ticker failure
-* scheduled output is written to logs
-* `launchd` successfully invokes the wrapper
-* `launchd_error.log` remains empty after successful execution
-* full pytest suite passes
-
-The local automatic schedule was then intentionally disabled after verification.
-
----
-
-# Docker
-
-Current architecture:
+The instructions must be available in:
 
 ```text
-Docker Compose
-├── pipeline
-└── PostgreSQL
+English
++
+Hebrew
 ```
 
-The pipeline remains a short-lived batch container:
+They should explain the process step-by-step from a fresh repository clone.
+
+At minimum, the documentation should explain:
 
 ```text
-start
-→ execute
-→ exit
+required prerequisites
+→ cloning the repository
+→ entering the project directory
+→ creating .env from .env.example
+→ which environment variables must be supplied
+→ where to obtain/provide the Twelve Data API key
+→ starting Docker Desktop / Docker
+→ starting PostgreSQL
+→ building the pipeline image
+→ running one ticker
+→ running multiple tickers
+→ using --start-date
+→ understanding generated data/log locations
+→ stopping the environment
+→ starting it again later
+→ basic troubleshooting
 ```
 
-The Dockerfile continues to use:
+The final documentation should make it possible for a technically capable person to go from:
 
-```dockerfile
-CMD ["python", "-m", "src.main"]
+```text
+"I found this repository on GitHub"
 ```
 
-No `ENTRYPOINT` change was made solely to shorten commands.
+to:
 
-No scheduler was added inside the container.
+```text
+"The pipeline is running successfully on my machine"
+```
+
+without relying on knowledge from the development conversations.
+
+The exact documentation structure will be decided in Sprint 23.
+
+Possible approaches include:
+
+```text
+main README in English
++ Hebrew setup section/file
+```
+
+or another clean bilingual structure.
+
+The important requirement is that both English and Hebrew instructions are easy to find and complete.
 
 ---
 
-# Reliability
+# Testing Status
 
-Existing reliability behavior remains:
+Current automated suite:
 
-* HTTP/network retries
-* exponential backoff
-* structured logging
-* pipeline run success/failure tracking
-* no-data handling
-* idempotent staging loads
-* idempotent warehouse loads
-* safe reruns
-* independent ticker state
-* watermark protection
-* overlap-based correction handling
+```text
+51 tests
+```
 
-The existing transaction ownership architecture remains unchanged.
-
-No transaction redesign was introduced during Sprint 20.
-
----
-
-# Testing
-
-The project has broad coverage across:
+Coverage includes:
 
 ```text
 API behavior
 retries
 logging
-validation
 incremental planning
 staging
 provider corrections
@@ -999,11 +779,35 @@ failure isolation
 automation exit-code behavior
 ```
 
-Sprint 20 intentionally did not add artificial tests for `launchd` itself.
+Tests pass locally and through GitHub Actions.
 
-The scheduler integration was verified end-to-end on macOS.
+---
 
-The Python test suite passes after the Sprint 20 changes.
+# Key Architectural Decisions
+
+Decisions that should not be reopened without a clear reason:
+
+1. `run_pipeline(symbol)` remains the single-ticker orchestration boundary.
+2. Multi-asset processing remains sequential.
+3. Duplicate requested tickers run only once per invocation.
+4. Every ticker maintains independent pipeline state.
+5. Every ticker receives an independent `pipeline_run`.
+6. Historical provider corrections may update existing rows.
+7. `overlap_days = 3` remains.
+8. Pipeline watermark must never move backwards.
+9. Analytics remain limited to the five meaningful current features.
+10. Docker does not change business logic.
+11. Scheduling remains outside Python business logic.
+12. Scheduling uses the existing Docker/CLI execution path.
+13. No job-level retry is currently required.
+14. Overlapping scheduled wrapper runs are skipped.
+15. The local automatic schedule is intentionally disabled.
+16. Airflow is not justified by the current workload.
+17. CI validates tests only; it does not deploy the application.
+18. PostgreSQL runs as a service container in CI.
+19. CI does not depend on live Twelve Data.
+20. The project must remain zero-cost.
+21. Final documentation must include a clear bilingual GitHub-to-running-project setup guide.
 
 ---
 
@@ -1032,101 +836,42 @@ RDS
 paid GCP/Azure deployment
 ```
 
-The project remains intentionally zero-cost.
-
----
-
-# Key Architectural Decisions
-
-Current decisions that should not be reopened without a clear reason:
-
-1. `run_pipeline(symbol)` remains the single-ticker orchestration boundary.
-2. Multi-asset processing remains sequential.
-3. Duplicate requested tickers run only once per invocation.
-4. Each ticker maintains independent pipeline state.
-5. Each ticker receives an independent `pipeline_run`.
-6. Historical provider corrections may update existing rows.
-7. `overlap_days = 3` remains.
-8. The pipeline watermark must never move backwards.
-9. Analytics remain limited to the five meaningful existing features.
-10. Docker does not change business logic.
-11. Scheduling remains outside Python business logic.
-12. Scheduling uses the existing Docker/CLI execution path.
-13. No job-level retry is currently required.
-14. Overlapping scheduled runs are skipped rather than queued or parallelized.
-15. The local active schedule is intentionally disabled after verification.
-16. Portable scheduler setup documentation is deferred to Sprint 23.
-17. Airflow is not justified by the current workload.
-18. The project must remain zero-cost.
-
 ---
 
 # Next Sprint
 
-## Sprint 21 — CI/CD with GitHub Actions
+## Sprint 22 — Portfolio Demonstration
 
 Goal:
 
-Add a small professional CI workflow.
+Prepare a clear, professional demonstration of what the system does and how its architecture fits together.
 
-Target flow:
-
-```text
-git push / pull request
-→ GitHub Actions
-→ install dependencies
-→ provide PostgreSQL test service if required
-→ configure test environment
-→ run pytest
-→ PASS / FAIL
-```
-
-Sprint 21 should remain focused on CI.
-
-It should not introduce:
-
-```text
-deployment
-cloud hosting
-AWS
-CD infrastructure
-Kubernetes
-broad DevOps work
-```
-
-The purpose is to demonstrate that repository changes are automatically validated before integration.
+The sprint should focus on demonstrating existing capabilities rather than adding unnecessary new architecture.
 
 ---
 
-# Remaining Roadmap
-
-## Sprint 21 — CI/CD with GitHub Actions
-
-Automated test validation on push / pull request.
-
-## Sprint 22 — Portfolio Demonstration
-
-Prepare a clear demonstration of the system's capabilities and end-to-end architecture.
+# Final Sprint
 
 ## Sprint 23 — Documentation & Final Polish
-
-Final repository cleanup and documentation.
 
 Expected work includes:
 
 ```text
-README
+final README
 architecture explanation
-setup instructions
-manual execution
-Docker execution
-scheduled execution
-portable launchd template/setup
-enable/disable scheduler instructions
-environment configuration
 project structure
-portfolio presentation
+environment configuration
+clean-machine setup
+Docker instructions
+manual execution
+multi-ticker execution
+scheduled execution
+portable launchd template
+scheduler enable / disable / run-now
 final cleanup
+portfolio presentation
 ```
+
+A required deliverable is a clear **English + Hebrew step-by-step guide** explaining how someone who finds the repository on GitHub can clone, configure, and successfully run the project from scratch.
 
 After Sprint 23, Project 3 should be considered complete.
