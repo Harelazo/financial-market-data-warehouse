@@ -1141,9 +1141,10 @@ def test_main_continues_after_symbol_failure(monkeypatch):
             "2025-01-01",
         ],
     )
+    with pytest.raises(SystemExit) as error_info:
+        main_module.main()
 
-    main_module.main()
-
+    assert error_info.value.code == 1
     assert run_pipeline_mock.call_args_list == [
         call("AAPL"),
         call("BAD"),

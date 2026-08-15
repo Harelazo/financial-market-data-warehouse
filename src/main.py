@@ -3,6 +3,9 @@
 # source .venv/bin/activate
 # docker compose exec database psql -U harry -d financial_market_db
 
+#      docker compose run --rm --build pipeline \python -m src.main AAPL MSFT now --start-date 2025-01-01
+
+
 import argparse
 import logging
 from datetime import datetime, timezone, date
@@ -405,6 +408,7 @@ def main() -> None:
 
     symbols = [symbol.strip().upper() for symbol in args.symbols]
     symbols = list(dict.fromkeys(symbols))
+    had_failure = False
     for symbol in symbols:
         try:
             print()
@@ -435,10 +439,14 @@ def main() -> None:
             )
 
         except TwelveDataHTTPError:
+            had_failure = True
             print(f"Invalid or unsupported ticker: {symbol}")
 
         except ValueError as error:
+            had_failure = True
             print(f"Error: {error}")
+    if had_failure:
+        raise SystemExit(1)
 
 if __name__ == "__main__":
     main()

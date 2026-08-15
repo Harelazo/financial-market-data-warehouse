@@ -2,9 +2,12 @@
 .env
 __pycache__/
 *.pyc
+.pytest_cache/
 .DS_Store
 
 data/raw/*
 !data/raw/.gitkeep
-*.tmp
 
+logs/
+
+*.tmp
