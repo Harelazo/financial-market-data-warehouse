@@ -1,13 +1,13 @@
 #     pytest tests/test_main.py -v
-#         docker compose run --rm --build pipeline python -m src.main AAPL --start-date 2021-01-04
 from decimal import Decimal
 from datetime import datetime, timezone, date
-from unittest.mock import Mock, ANY
+from unittest.mock import Mock, ANY, call
 import pytest
 import src.main as main_module
 from src.incremental import ExtractionPlan
 from src.api_client import(
-    TwelveDataNoDataError
+    TwelveDataNoDataError,
+    TwelveDataHTTPError,
 )
 import src.analytics as analytics_module
 from src.database import (
@@ -977,3 +977,244 @@ def test_get_market_analytics_combines_all_analytics(monkeypatch):
         symbol="AAPL",
         exchange="NASDAQ",
     )
+def test_main_processes_multiple_symbols_sequentially(monkeypatch):
+    run_pipeline_mock = Mock()
+    get_asset_exchange_mock = Mock(
+        side_effect=["NASDAQ", "NASDAQ", "NASDAQ"]
+    )
+    get_market_analytics_mock = Mock(
+        side_effect=[
+            Mock(),
+            Mock(),
+            Mock(),
+        ]
+    )
+    print_market_analytics_mock = Mock()
+
+    monkeypatch.setattr(
+        main_module,
+        "run_pipeline",
+        run_pipeline_mock,
+    )
+    monkeypatch.setattr(
+        main_module,
+        "get_asset_exchange",
+        get_asset_exchange_mock,
+    )
+    monkeypatch.setattr(
+        main_module,
+        "get_market_analytics",
+        get_market_analytics_mock,
+    )
+    monkeypatch.setattr(
+        main_module,
+        "print_market_analytics",
+        print_market_analytics_mock,
+    )
+
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "main.py",
+            "AAPL",
+            "MSFT",
+            "NVDA",
+            "--start-date",
+            "2025-01-01",
+        ],
+    )
+
+    main_module.main()
+
+    assert run_pipeline_mock.call_args_list == [
+        call("AAPL"),
+        call("MSFT"),
+        call("NVDA"),
+    ]
+def test_main_removes_duplicate_symbols(monkeypatch):
+    run_pipeline_mock = Mock()
+    get_asset_exchange_mock = Mock(
+        side_effect=["NASDAQ", "NASDAQ"]
+    )
+    get_market_analytics_mock = Mock(
+        side_effect=[
+            Mock(),
+            Mock(),
+        ]
+    )
+    print_market_analytics_mock = Mock()
+
+    monkeypatch.setattr(
+        main_module,
+        "run_pipeline",
+        run_pipeline_mock,
+    )
+    monkeypatch.setattr(
+        main_module,
+        "get_asset_exchange",
+        get_asset_exchange_mock,
+    )
+    monkeypatch.setattr(
+        main_module,
+        "get_market_analytics",
+        get_market_analytics_mock,
+    )
+    monkeypatch.setattr(
+        main_module,
+        "print_market_analytics",
+        print_market_analytics_mock,
+    )
+
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "main.py",
+            "aapl",
+            "MSFT",
+            "AAPL",
+            "msft",
+            "--start-date",
+            "2025-01-01",
+        ],
+    )
+
+    main_module.main()
+
+    assert run_pipeline_mock.call_args_list == [
+        call("AAPL"),
+        call("MSFT"),
+    ]
+def test_main_continues_after_symbol_failure(monkeypatch):
+    run_pipeline_mock = Mock(
+        side_effect=[
+            None,
+            TwelveDataHTTPError(
+                status_code=404,
+                message="Invalid ticker",
+            ),
+            None,
+        ]
+    )
+    get_asset_exchange_mock = Mock(
+        side_effect=[
+            "NASDAQ",
+            "NASDAQ",
+        ]
+    )
+    get_market_analytics_mock = Mock(
+        side_effect=[
+            Mock(),
+            Mock(),
+        ]
+    )
+    print_market_analytics_mock = Mock()
+
+    monkeypatch.setattr(
+        main_module,
+        "run_pipeline",
+        run_pipeline_mock,
+    )
+    monkeypatch.setattr(
+        main_module,
+        "get_asset_exchange",
+        get_asset_exchange_mock,
+    )
+    monkeypatch.setattr(
+        main_module,
+        "get_market_analytics",
+        get_market_analytics_mock,
+    )
+    monkeypatch.setattr(
+        main_module,
+        "print_market_analytics",
+        print_market_analytics_mock,
+    )
+
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "main.py",
+            "AAPL",
+            "BAD",
+            "MSFT",
+            "--start-date",
+            "2025-01-01",
+        ],
+    )
+
+    main_module.main()
+
+    assert run_pipeline_mock.call_args_list == [
+        call("AAPL"),
+        call("BAD"),
+        call("MSFT"),
+    ]
+
+    assert get_asset_exchange_mock.call_count == 2
+    assert get_market_analytics_mock.call_count == 2
+    assert print_market_analytics_mock.call_count == 2
+
+def test_main_uses_same_start_date_for_all_symbols(monkeypatch):
+    analytics_aapl = Mock()
+    analytics_msft = Mock()
+
+    run_pipeline_mock = Mock()
+    get_asset_exchange_mock = Mock(
+        side_effect=["NASDAQ", "NASDAQ"]
+    )
+    get_market_analytics_mock = Mock(
+        side_effect=[
+            analytics_aapl,
+            analytics_msft,
+        ]
+    )
+    print_market_analytics_mock = Mock()
+
+    monkeypatch.setattr(
+        main_module,
+        "run_pipeline",
+        run_pipeline_mock,
+    )
+    monkeypatch.setattr(
+        main_module,
+        "get_asset_exchange",
+        get_asset_exchange_mock,
+    )
+    monkeypatch.setattr(
+        main_module,
+        "get_market_analytics",
+        get_market_analytics_mock,
+    )
+    monkeypatch.setattr(
+        main_module,
+        "print_market_analytics",
+        print_market_analytics_mock,
+    )
+
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "main.py",
+            "AAPL",
+            "MSFT",
+            "--start-date",
+            "2025-01-01",
+        ],
+    )
+
+    main_module.main()
+
+    assert get_market_analytics_mock.call_args_list == [
+        call(
+            source_name="twelve_data",
+            symbol="AAPL",
+            exchange="NASDAQ",
+            start_date=date(2025, 1, 1),
+        ),
+        call(
+            source_name="twelve_data",
+            symbol="MSFT",
+            exchange="NASDAQ",
+            start_date=date(2025, 1, 1),
+        ),
+    ]

@@ -389,8 +389,9 @@ def main() -> None:
     )
 
     parser.add_argument(
-        "symbol",
-        help="Ticker symbol, for example: AAPL",
+        "symbols",
+        nargs="+",
+        help="Ticker symbols, for example: AAPL MSFT NVDA",
     )
 
     parser.add_argument(
@@ -402,37 +403,42 @@ def main() -> None:
 
     args = parser.parse_args()
 
-    symbol = args.symbol.strip().upper()
+    symbols = [symbol.strip().upper() for symbol in args.symbols]
+    symbols = list(dict.fromkeys(symbols))
+    for symbol in symbols:
+        try:
+            print()
+            print("=" * 50)
+            print(f"Processing {symbol}")
+            print("=" * 50)
+            run_pipeline(symbol)
 
-    try:
-        run_pipeline(symbol)
+            exchange = get_asset_exchange(
+                source_name="twelve_data",
+                symbol=symbol,
+            )
 
-        exchange = get_asset_exchange(
-            source_name="twelve_data",
-            symbol=symbol,
-        )
+            if exchange is None:
+                print(f"No market data found for ticker {symbol}.")
+                continue
 
-        if exchange is None:
-            print(f"No market data found for ticker {symbol}.")
-            return
+            analytics = get_market_analytics(
+                source_name="twelve_data",
+                symbol=symbol,
+                exchange=exchange,
+                start_date=args.start_date,
+            )
 
-        analytics = get_market_analytics(
-            source_name="twelve_data",
-            symbol=symbol,
-            exchange=exchange,
-            start_date=args.start_date,
-        )
+            print_market_analytics(
+                symbol=symbol,
+                analytics=analytics,
+            )
 
-        print_market_analytics(
-            symbol=symbol,
-            analytics=analytics,
-        )
+        except TwelveDataHTTPError:
+            print(f"Invalid or unsupported ticker: {symbol}")
 
-    except TwelveDataHTTPError:
-        print(f"Invalid or unsupported ticker: {symbol}")
-
-    except ValueError as error:
-        print(f"Error: {error}")
+        except ValueError as error:
+            print(f"Error: {error}")
 
 if __name__ == "__main__":
     main()
