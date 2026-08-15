@@ -23,8 +23,6 @@ def test_database_connection_uses_test_database(
 
     assert row is not None
     assert row[0] == "financial_market_test_db"
-    assert False
-
 
 
 
