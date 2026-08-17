@@ -6,7 +6,7 @@ Project 3 — Financial Market Data Warehouse
 
 ## Last Updated
 
-2026-08-15
+2026-08-17
 
 ---
 
@@ -34,12 +34,9 @@ Completed:
 * Sprint 19 — Multi-Asset Sequential Execution
 * Sprint 20 — Simple Scheduling
 * Sprint 21 — CI/CD with GitHub Actions
+* Sprint 22 — Portfolio Demonstration
 
-Next:
-
-**Sprint 22 — Portfolio Demonstration**
-
-Final sprint:
+Next and final sprint:
 
 **Sprint 23 — Documentation & Final Polish**
 
@@ -685,9 +682,591 @@ This behavior should be mentioned where useful in final local setup/troubleshoot
 
 ---
 
+# Sprint 22 — Portfolio Demonstration
+
+Sprint 22 is complete.
+
+The goal of this sprint was not to add new business functionality.
+
+The goal was to preserve a clear explanation and demonstration path for the project so it can be revisited later for interviews or portfolio review without having to rediscover the architecture from the source code.
+
+The sprint intentionally focused on:
+
+```text
+project understanding
+→ architecture reference
+→ demonstration flow
+→ reproducible commands
+→ database inspection queries
+→ interview-ready visual diagrams
+```
+
+No unnecessary feature was added for presentation purposes.
+
+---
+
+# Sprint 22 Deliverable — Project Walkthrough
+
+Added:
+
+```text
+docs/PROJECT_WALKTHROUGH.md
+```
+
+Purpose:
+
+```text
+quickly recover the mental model of the project
+```
+
+The document is intended to be opened in the future before an interview or project review.
+
+It records the important architecture and design decisions, including:
+
+```text
+problem solved by the project
+end-to-end data flow
+single-ticker orchestration boundary
+full vs incremental loading
+pipeline state
+watermark behavior
+3-day overlap
+provider corrections
+idempotent upserts
+raw response preservation
+validation
+staging vs warehouse
+dimensions and fact grain
+pipeline run history
+multi-ticker execution
+failure isolation
+analytics
+retries
+logging
+observability
+Docker
+scheduling
+GitHub Actions CI
+architectural trade-offs
+intentional non-goals
+```
+
+The walkthrough is not intended to be a memorized interview script.
+
+It is a long-term reference document for quickly rebuilding context.
+
+---
+
+# Sprint 22 Deliverable — Demo Guide
+
+Added:
+
+```text
+docs/DEMO_GUIDE.md
+```
+
+The guide is written from the perspective of demonstrating the repository from a fresh machine.
+
+Primary scenario:
+
+```text
+GitHub repository
+→ clone
+→ configure .env
+→ start Docker
+→ start PostgreSQL
+→ run ticker
+→ run ticker again
+→ demonstrate incremental behavior
+→ inspect pipeline state
+→ inspect run history
+→ inspect warehouse
+→ run multiple tickers
+→ show CI
+```
+
+The guide includes complete commands rather than relying on knowledge from development conversations.
+
+---
+
+# Demo Environment Philosophy
+
+For demonstration on another computer, the preferred path is Docker-based.
+
+The demo does not assume that the interviewer machine already has:
+
+```text
+local Python environment
+local PostgreSQL installation
+project virtual environment
+```
+
+Primary external prerequisites are:
+
+```text
+Git
+Docker
+Internet connection
+Twelve Data API key
+```
+
+The project runtime itself is executed through Docker Compose.
+
+---
+
+# Demo Commands Prepared
+
+Fresh environment setup:
+
+```bash
+cp .env.example .env
+```
+
+Start PostgreSQL:
+
+```bash
+docker compose up -d database
+```
+
+Check containers:
+
+```bash
+docker compose ps
+```
+
+First ticker execution:
+
+```bash
+docker compose run --rm --build pipeline \
+  python -m src.main AAPL --start-date 2025-01-01
+```
+
+Repeat execution to demonstrate incremental loading:
+
+```bash
+docker compose run --rm pipeline \
+  python -m src.main AAPL --start-date 2025-01-01
+```
+
+Multi-ticker execution:
+
+```bash
+docker compose run --rm pipeline \
+  python -m src.main AAPL MSFT NVDA --start-date 2025-01-01
+```
+
+Open PostgreSQL:
+
+```bash
+docker compose exec database \
+  sh -lc 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+```
+
+Stop containers while preserving the PostgreSQL volume:
+
+```bash
+docker compose down
+```
+
+Complete local database reset, only when explicitly intended:
+
+```bash
+docker compose down -v
+```
+
+---
+
+# Demo Database Queries Prepared
+
+## Pipeline State
+
+```sql
+SELECT
+    source_name,
+    symbol,
+    interval,
+    last_successful_date,
+    last_successful_run_id,
+    updated_at
+FROM market_data.pipeline_state
+ORDER BY symbol;
+```
+
+Purpose:
+
+```text
+demonstrate persistent per-ticker watermark state
+```
+
+---
+
+## Pipeline Run History
+
+```sql
+SELECT
+    run_id,
+    requested_assets,
+    run_type,
+    status,
+    rows_extracted,
+    rows_inserted,
+    rows_updated,
+    rows_rejected,
+    started_at,
+    finished_at,
+    error_message
+FROM market_data.pipeline_run
+ORDER BY run_id DESC
+LIMIT 10;
+```
+
+Purpose:
+
+```text
+demonstrate operational run history and observability
+```
+
+---
+
+## Staging Data
+
+```sql
+SELECT
+    symbol,
+    price_date,
+    open_price,
+    high_price,
+    low_price,
+    close_price,
+    volume
+FROM market_data.daily_prices
+WHERE symbol = 'AAPL'
+ORDER BY price_date DESC
+LIMIT 10;
+```
+
+Purpose:
+
+```text
+demonstrate provider-oriented staging data
+```
+
+---
+
+## Stored Data Coverage
+
+```sql
+SELECT
+    symbol,
+    COUNT(*) AS stored_rows,
+    MIN(price_date) AS first_date,
+    MAX(price_date) AS latest_date
+FROM market_data.daily_prices
+GROUP BY symbol
+ORDER BY symbol;
+```
+
+Purpose:
+
+```text
+show stored historical range per ticker
+```
+
+---
+
+## Warehouse Query
+
+```sql
+SELECT
+    a.symbol,
+    e.exchange_name,
+    d.full_date,
+    f.open_price,
+    f.high_price,
+    f.low_price,
+    f.close_price,
+    f.volume
+FROM market_data.fact_daily_market_price AS f
+JOIN market_data.dim_asset AS a
+    ON f.asset_key = a.asset_key
+JOIN market_data.dim_exchange AS e
+    ON a.exchange_key = e.exchange_key
+JOIN market_data.dim_date AS d
+    ON f.date_key = d.date_key
+ORDER BY d.full_date DESC, a.symbol
+LIMIT 20;
+```
+
+Purpose:
+
+```text
+demonstrate the dimensional warehouse through joined analytical data
+```
+
+---
+
+# Recommended Demo Story
+
+The prepared demonstration intentionally focuses on the strongest engineering concepts.
+
+Suggested sequence:
+
+```text
+1. show repository structure
+2. show architecture diagram
+3. start PostgreSQL
+4. run AAPL
+5. show CLI analytics
+6. run AAPL again
+7. explain full vs incremental
+8. show pipeline_state
+9. show pipeline_run
+10. show warehouse query
+11. run multiple tickers
+12. explain failure isolation and reliability
+13. show GitHub Actions workflow and green CI run
+```
+
+Target demo duration:
+
+```text
+approximately 5–10 minutes
+```
+
+The demonstration should not attempt to show every implementation detail.
+
+---
+
+# What Should Not Be Demonstrated Live
+
+The demo guide explicitly avoids wasting interview time on:
+
+```text
+every Python file
+every SQL query
+all tests individually
+large raw JSON files
+.env secrets
+forcing Twelve Data failures
+forcing retries live
+launchd setup
+fake demo data
+deliberate CI failures
+unrelated Docker internals
+```
+
+Retry and failure behavior should be explained from the implementation and automated tests rather than depending on unpredictable live external failures.
+
+---
+
+# Sprint 22 Architecture Diagram
+
+Added:
+
+```text
+docs/diagrams/architecture.png
+```
+
+The architecture diagram was intentionally kept simple.
+
+Main visual flow:
+
+```text
+Twelve Data API
+→ Raw JSON Storage
+→ Transform & Validate
+→ PostgreSQL Staging
+→ Dimensional Warehouse
+→ SQL Analytics
+```
+
+Supporting state:
+
+```text
+Pipeline State
+→ Per-Ticker Watermark
+→ Full / Incremental
+→ 3-Day Overlap for Provider Corrections
+```
+
+Pipeline state visually influences:
+
+```text
+Extraction Planning
+```
+
+rather than incorrectly appearing as market data sent into the provider API.
+
+Supporting runtime capabilities are shown only as small secondary labels:
+
+```text
+Docker Compose
+Optional launchd Scheduling
+GitHub Actions CI
+```
+
+The diagram intentionally does not attempt to visualize:
+
+```text
+all retry internals
+all logging behavior
+full CI internals
+full scheduler internals
+all multi-ticker behavior
+all operational tables
+```
+
+Those details remain in the documentation.
+
+---
+
+# Sprint 22 Warehouse Schema Diagram
+
+Added:
+
+```text
+docs/diagrams/warehouse-schema.png
+```
+
+The image shows only the dimensional warehouse.
+
+Tables:
+
+```text
+dim_exchange
+dim_asset
+dim_date
+fact_daily_market_price
+```
+
+Relationships:
+
+```text
+dim_exchange
+1 → many
+dim_asset
+```
+
+```text
+dim_asset
+1 → many
+fact_daily_market_price
+```
+
+```text
+dim_date
+1 → many
+fact_daily_market_price
+```
+
+The diagram also explicitly records the fact grain:
+
+```text
+One Asset + One Trading Date
+```
+
+and:
+
+```text
+Daily OHLCV measurements
+```
+
+The fact table is visually central.
+
+No operational, infrastructure, API, CI, or scheduling components were included in the warehouse diagram.
+
+---
+
+# Sprint 22 Portfolio Artifacts
+
+Sprint 22 now provides four primary artifacts:
+
+```text
+docs/
+├── PROJECT_WALKTHROUGH.md
+├── DEMO_GUIDE.md
+└── diagrams/
+    ├── architecture.png
+    └── warehouse-schema.png
+```
+
+Their roles are intentionally different.
+
+`PROJECT_WALKTHROUGH.md`:
+
+```text
+remember and understand the system
+```
+
+`DEMO_GUIDE.md`:
+
+```text
+know exactly how to demonstrate it
+```
+
+`architecture.png`:
+
+```text
+understand the complete data flow at a glance
+```
+
+`warehouse-schema.png`:
+
+```text
+understand the dimensional model at a glance
+```
+
+---
+
+# Sprint 22 Definition of Done
+
+Sprint 22 is considered complete because:
+
+```text
+✓ project architecture is documented for future recall
+
+✓ full vs incremental loading is documented
+
+✓ pipeline state and watermark behavior are documented
+
+✓ 3-day overlap and provider correction handling are documented
+
+✓ staging vs warehouse is documented
+
+✓ dimensional model and fact grain are documented
+
+✓ retries, logging, and observability are documented
+
+✓ multi-ticker sequential execution is documented
+
+✓ failure isolation is documented
+
+✓ Docker execution is documented
+
+✓ scheduling architecture is documented
+
+✓ GitHub Actions CI is documented
+
+✓ reproducible live-demo commands are prepared
+
+✓ useful database inspection queries are prepared
+
+✓ analytics output has a defined place in the demonstration
+
+✓ architecture diagram exists
+
+✓ warehouse schema diagram exists
+
+✓ no unnecessary feature was added purely for the demo
+```
+
+No additional implementation work is required for Sprint 22.
+
+---
+
 # Documentation Requirement for Sprint 23
 
-A new explicit requirement has been added for the final documentation sprint.
+The final documentation sprint must now build on the portability work and Sprint 22 artifacts.
 
 When the project is finished, the repository must contain a clear onboarding path for someone who discovers the project on GitHub and wants to run it themselves.
 
@@ -736,18 +1315,127 @@ to:
 
 without relying on knowledge from the development conversations.
 
-The exact documentation structure will be decided in Sprint 23.
+---
 
-Possible approaches include:
+# Sprint 23 — Documentation & Final Polish
+
+Sprint 23 is now the next and final sprint.
+
+The goal is not to add new architecture.
+
+The goal is to make the completed system easy to understand, run, review, and maintain from the repository alone.
+
+Expected work includes:
 
 ```text
-main README in English
-+ Hebrew setup section/file
+final README
+project overview
+architecture diagram integration
+warehouse schema diagram integration
+architecture explanation
+features summary
+project structure
+technology stack
+environment configuration
+fresh-machine setup
+Docker instructions
+manual execution
+single-ticker execution
+multi-ticker execution
+--start-date explanation
+generated raw data locations
+database usage
+analytics usage
+testing instructions
+GitHub Actions explanation
+scheduling documentation
+portable launchd template
+scheduler enable / disable / run-now
+stopping and restarting the project
+cleanup instructions
+troubleshooting
+repository cleanup
+final portfolio polish
 ```
 
-or another clean bilingual structure.
+---
 
-The important requirement is that both English and Hebrew instructions are easy to find and complete.
+# Portable Scheduling Requirement for Sprint 23
+
+Current scheduling capability has already been implemented and tested.
+
+Sprint 23 should make the setup portable.
+
+The repository should include a reusable example such as:
+
+```text
+scripts/com.financialmarket.pipeline.plist.example
+```
+
+or another clean portable approach.
+
+Final scheduling documentation should explain:
+
+```text
+copy/edit template
+→ configure project path
+→ configure launchd
+→ enable scheduled execution
+→ verify status
+→ run manually if needed
+→ disable scheduled execution
+```
+
+Relevant launchd operations should be documented with complete commands.
+
+Scheduling remains optional.
+
+The project should still work normally without installing a scheduler.
+
+---
+
+# Bilingual Setup Requirement
+
+The final repository must contain a clearly discoverable setup guide in both:
+
+```text
+English
+Hebrew
+```
+
+The guide must be independent.
+
+It cannot rely on:
+
+```text
+ChatGPT conversation history
+local machine assumptions
+developer memory
+undocumented steps
+```
+
+A reader should be able to reproduce the project from GitHub using only the repository documentation.
+
+---
+
+# Final Cleanup Areas
+
+Sprint 23 should include a final repository inspection for small presentation/documentation issues.
+
+Known examples already identified include:
+
+```text
+minor scheduler-script cleanup
+stale or misleading comments
+README completeness
+portable launchd setup
+final project structure documentation
+final GitHub presentation
+```
+
+These should be treated as polish.
+
+They should not trigger unnecessary architectural refactoring.
 
 ---
 
@@ -808,6 +1496,8 @@ Decisions that should not be reopened without a clear reason:
 19. CI does not depend on live Twelve Data.
 20. The project must remain zero-cost.
 21. Final documentation must include a clear bilingual GitHub-to-running-project setup guide.
+22. Sprint 22 portfolio work remains documentation/presentation only; no artificial demo features should be introduced.
+23. Architecture diagrams should remain simple and focused rather than attempting to visualize every capability.
 
 ---
 
@@ -838,40 +1528,51 @@ paid GCP/Azure deployment
 
 ---
 
-# Next Sprint
+# Current Portfolio Readiness
 
-## Sprint 22 — Portfolio Demonstration
+After Sprint 22, the repository now has a prepared explanation layer in addition to the working implementation.
 
-Goal:
+Current portfolio support:
 
-Prepare a clear, professional demonstration of what the system does and how its architecture fits together.
+```text
+working pipeline
++
+automated tests
++
+CI
++
+Docker portability
++
+scheduling capability
++
+project walkthrough
++
+demo guide
++
+architecture diagram
++
+warehouse schema diagram
+```
 
-The sprint should focus on demonstrating existing capabilities rather than adding unnecessary new architecture.
+The main remaining gap is final repository documentation and polish.
+
+That is the purpose of Sprint 23.
 
 ---
 
-# Final Sprint
+# Next Sprint
 
 ## Sprint 23 — Documentation & Final Polish
 
-Expected work includes:
+This is the final sprint.
+
+Primary goal:
 
 ```text
-final README
-architecture explanation
-project structure
-environment configuration
-clean-machine setup
-Docker instructions
-manual execution
-multi-ticker execution
-scheduled execution
-portable launchd template
-scheduler enable / disable / run-now
-final cleanup
-portfolio presentation
+turn the completed technical project
+into a self-contained, polished GitHub repository
+that another person can understand and run
+without external context
 ```
-
-A required deliverable is a clear **English + Hebrew step-by-step guide** explaining how someone who finds the repository on GitHub can clone, configure, and successfully run the project from scratch.
 
 After Sprint 23, Project 3 should be considered complete.
