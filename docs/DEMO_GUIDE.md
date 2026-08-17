@@ -145,7 +145,7 @@ Code
 Then:
 
 ```bash
-REPO_URL="git@github.com:Harelazo/financial-market-data-warehouse.git"
+REPO_URL="https://github.com/Harelazo/financial-market-data-warehouse.git"
 git clone "$REPO_URL"
 cd "$(basename "$REPO_URL" .git)"
 ```

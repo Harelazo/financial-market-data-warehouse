@@ -18,13 +18,6 @@ export PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 set -e
 set -o pipefail
 
-
-
-#!/bin/bash
-export PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-set -e
-set -o pipefail
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.financialmarket.pipeline</string>
+
+    <key>ProgramArguments</key>
+    <array>
+        <string>/bin/bash</string>
+        <string>__PROJECT_ROOT__/scripts/run_scheduled_pipeline.sh</string>
+    </array>
+
+    <!-- Example: run once per day at 00:30 local time.
+         Change Hour and Minute if a different schedule is desired. -->
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Hour</key>
+        <integer>0</integer>
+
+        <key>Minute</key>
+        <integer>30</integer>
+    </dict>
+
+    <key>RunAtLoad</key>
+    <false/>
+
+    <key>StandardOutPath</key>
+    <string>/tmp/financialmarket_pipeline_launchd.out.log</string>
+
+    <key>StandardErrorPath</key>
+    <string>/tmp/financialmarket_pipeline_launchd.err.log</string>
+</dict>
+</plist>

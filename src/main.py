@@ -1,9 +1,3 @@
-# Run with:         python -m src.main AAPL
-
-# source .venv/bin/activate
-# docker compose exec database psql -U harry -d financial_market_db
-
-#      docker compose run --rm --build pipeline \python -m src.main AAPL MSFT now --start-date 2025-01-01
 
 
 import argparse
